@@ -2743,6 +2743,198 @@ class TestQueryLadder:
         assert searched == [("first", self.FIND_YOUR_WHY)]
 
 
+class TestTitleOnlyFallback:
+    """Some sources hold a book under its title alone (no author, no language): a scan, a
+    comic, a CBR. A search that adds the author, or filters by language, cannot see them. When
+    nothing matches, an ebook request is searched once more on its title alone, and a release
+    that names no author is trusted only when its whole title is the book's."""
+
+    GOTHS = "Asterix and the Goths"
+
+    @pytest.fixture(autouse=True)
+    def _library_check_off(self, monkeypatch):
+        monkeypatch.setattr(auto_download, "app_config", FakeConfig(LIBRARY_CHECK_ENABLED=False))
+        monkeypatch.setattr(
+            "shelfmark.core.library_index.is_in_library", lambda *_args, **_kwargs: False
+        )
+        monkeypatch.setattr(auto_download, "_inspect_candidate", lambda _data: (False, False))
+
+    def _run(
+        self,
+        user_db,
+        monkeypatch,
+        title_only_releases,
+        *,
+        content_type="ebook",
+        own_query_releases=(),
+        book=None,
+    ):
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"], content_type=content_type)
+        _stub_provider(
+            monkeypatch,
+            book or _book(title=self.GOTHS, authors=["René Goscinny"]),
+        )
+        calls: list[tuple[str, str | None]] = []
+
+        def _search(source_name, _searched_book, **kwargs):
+            manual = kwargs.get("manual_query")
+            calls.append((source_name, manual))
+            return None, list(title_only_releases if manual else own_query_releases), None
+
+        monkeypatch.setattr(auto_download, "search_source_releases", _search)
+        outcome = auto_download.auto_download_request(
+            user_db,
+            row,
+            sources=["direct_download"],
+            content_type=content_type,
+            min_seeders=1,
+            queue_release=lambda *_args, **_kwargs: (True, None),
+            admin_user_id=admin["id"],
+        )
+        return outcome, calls
+
+    @staticmethod
+    def _listed(title, *, author=None, fmt="cbr", source_id=None):
+        return _release(
+            source="direct_download",
+            source_id=source_id or title,
+            title=title,
+            format=fmt,
+            protocol=ReleaseProtocol.HTTP,
+            seeders=None,
+            extra={"author": author},
+        )
+
+    def test_a_release_naming_no_author_is_found_by_the_title_alone(self, user_db, monkeypatch):
+        outcome, calls = self._run(
+            user_db, monkeypatch, [self._listed(self.GOTHS, fmt="cbr", source_id="a")]
+        )
+
+        assert outcome.status == "queued"
+        assert outcome.source == "direct_download"
+        assert calls[-1] == ("direct_download", self.GOTHS)
+        assert all(manual is None for _source, manual in calls[:-1])
+
+    def test_the_own_query_still_wins_without_a_second_search(self, user_db, monkeypatch):
+        own = [self._listed(self.GOTHS, author="René Goscinny", fmt="epub", source_id="own")]
+
+        outcome, calls = self._run(user_db, monkeypatch, [], own_query_releases=own)
+
+        assert outcome.status == "queued"
+        assert all(manual is None for _source, manual in calls)
+
+    @pytest.mark.parametrize(
+        "title",
+        [
+            "03 - Asterix and the Goths (1963) (Digital-Empire) (WebP by Doc MaKS).cbz",
+            "Asterix and the Goths [EN PDF]",
+            "asterix and the goths.cbr",
+        ],
+    )
+    def test_a_title_with_only_tags_around_it_is_the_whole_title(self, user_db, monkeypatch, title):
+        outcome, _calls = self._run(
+            user_db, monkeypatch, [self._listed(title, fmt="cbz", source_id="tagged")]
+        )
+
+        assert outcome.status == "queued"
+
+    @pytest.mark.parametrize(
+        "title",
+        [
+            "Asterix and the Goths and the Big Fight",
+            "Asterix and the Goths Omnibus Vol 1",
+            "Someone - Asterix and the Goths Revisited",
+            "Asterix",
+        ],
+    )
+    def test_a_title_that_is_more_or_less_than_the_books_is_not_trusted(
+        self, user_db, monkeypatch, title
+    ):
+        outcome, _calls = self._run(user_db, monkeypatch, [self._listed(title, source_id="other")])
+
+        assert outcome.status == "no_match"
+
+    def test_words_in_another_script_make_it_more_than_the_title(self, user_db, monkeypatch):
+        # The word matcher only sees Latin letters, so a bilingual name would pass as the title.
+        outcome, _calls = self._run(
+            user_db,
+            monkeypatch,
+            [self._listed("Asterix and the Goths - אסטריקס והגותים", source_id="bilingual")],
+        )
+
+        assert outcome.status == "no_match"
+
+    def test_a_release_naming_a_different_author_is_still_rejected(self, user_db, monkeypatch):
+        outcome, _calls = self._run(
+            user_db,
+            monkeypatch,
+            [self._listed(self.GOTHS, author="Someone Else", source_id="other")],
+        )
+
+        assert outcome.status == "no_match"
+
+    def test_a_release_naming_the_right_author_is_accepted(self, user_db, monkeypatch):
+        outcome, _calls = self._run(
+            user_db,
+            monkeypatch,
+            [self._listed(self.GOTHS, author="René Goscinny", source_id="right")],
+        )
+
+        assert outcome.status == "queued"
+
+    def test_audiobooks_are_not_searched_again_on_the_title_alone(self, user_db, monkeypatch):
+        outcome, calls = self._run(
+            user_db,
+            monkeypatch,
+            [self._listed(self.GOTHS, fmt="m4b", source_id="audio")],
+            content_type="audiobook",
+        )
+
+        assert outcome.status == "no_match"
+        assert all(manual is None for _source, manual in calls)
+
+    def test_a_generic_title_does_not_pick_up_another_book_of_that_name(self, user_db, monkeypatch):
+        book = _book(title="Dune", authors=["Frank Herbert"])
+        outcome, _calls = self._run(
+            user_db,
+            monkeypatch,
+            [
+                self._listed("Dune", author="Jim Smith", source_id="a"),
+                self._listed("Dune Messiah", source_id="b"),
+                self._listed("Dune - Comic Adaptation", source_id="c"),
+            ],
+            book=book,
+        )
+
+        assert outcome.status == "no_match"
+
+
+class TestFileExtensionIsNotAnotherWork:
+    def test_a_trailing_file_extension_does_not_name_another_work(self):
+        book = _book(title="Asterix and the Goths", authors=["René Goscinny"])
+
+        assert not auto_download._names_other_work(book, "Asterix and the Goths.cbr")
+        assert not auto_download._names_other_work(book, "Asterix and the Goths.rar.cbr")
+
+    def test_a_sequel_number_before_the_extension_still_does(self):
+        book = _book(title="Mistborn", authors=["Brandon Sanderson"])
+
+        assert auto_download._names_other_work(book, "Mistborn 2.epub")
+
+
+class TestComicFormatRanking:
+    def _rank(self, fmt):
+        return auto_download._release_sort_key(_release(format=fmt), "ebook")[0]
+
+    def test_cbz_outranks_cbr_and_both_outrank_pdf(self):
+        assert self._rank("epub") > self._rank("cbz") > self._rank("cbr") > self._rank("pdf")
+
+    def test_an_unlisted_format_still_ranks_last(self):
+        assert self._rank("pdf") > self._rank("")
+
+
 class TestRetryAfterCooldown:
     """A synced download that never arrived goes back to pending after a cooldown.
 

@@ -99,7 +99,19 @@ EBOOK_FORMAT_MARKERS = (
     "cbr",
 )
 # Ebook format ranking for tie-breaking within a single source.
-_EBOOK_FORMAT_RANK = {"epub": 4, "kepub": 3, "azw3": 3, "mobi": 2, "azw": 2, "fb2": 1, "pdf": 1}
+# Comic archives rank under epub but over PDF: a scan keeps its pages as images either way, and a
+# zip (cbz) is the easier of the two archives to open.
+_EBOOK_FORMAT_RANK = {
+    "epub": 4,
+    "kepub": 3,
+    "azw3": 3,
+    "cbz": 3,
+    "mobi": 2,
+    "azw": 2,
+    "cbr": 2,
+    "fb2": 1,
+    "pdf": 1,
+}
 # Audiobook signals we recognise in free-text release titles in addition to formats.
 AUDIOBOOK_TITLE_MARKERS = ("audiobook", "unabridged", "m4b", "audio book")
 
@@ -147,10 +159,52 @@ def _title_match(book: BookMetadata, release_title: str) -> bool:
     )
 
 
-def _author_match(book: BookMetadata, release: Release) -> bool:
+# What a release name wraps around the title without being part of it: tag groups
+# ("(1963) (Digital-Empire)", "[EN PDF]"), a file extension, and a leading index ("03 - ").
+_TAG_GROUPS = re.compile(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}")
+_FILE_EXTENSION = re.compile(
+    r"(?:\.(?:cbz|cbr|cb7|epub|kepub|pdf|mobi|azw3?|fb2|djvu|zip|rar|7z))+\s*$", re.IGNORECASE
+)
+_LEADING_INDEX = re.compile(r"^\s*\d{1,3}\s*[-\u2013.:)]\s+")
+
+
+def _is_whole_title(book: BookMetadata, release_title: str) -> bool:
+    """True when the release name is the book's title and nothing else but tags.
+
+    Stricter than the title match, which lets extra words through: "Asterix and the Goths
+    Omnibus" holds the title but is not the book, and neither is "Dune Messiah" for "Dune".
+    The release name is compared with the title (and its simpler forms, such as the title
+    without its subtitle) as sets of significant words.
+    """
+    bare = _TAG_GROUPS.sub(" ", release_title)
+    bare = _FILE_EXTENSION.sub("", bare)
+    bare = _LEADING_INDEX.sub("", bare)
+    # The word matcher reads Latin letters only: words in another script would go unseen and
+    # let "Title - <translation>" pass as the title alone.
+    if any(ch.isalpha() and not unicodedata.name(ch, "").startswith("LATIN") for ch in bare):
+        return False
+    found = set(significant_tokens(bare))
+    if not found:
+        return False
+    searched = book.search_title or book.title or ""
+    forms = [searched, *(title for _label, title in query_variants(book))]
+    return any(found == set(significant_tokens(form)) for form in forms if form)
+
+
+def _author_match(
+    book: BookMetadata, release: Release, *, unlisted_author_ok: bool = False
+) -> bool:
     surname = _author_surname_tokens(book)
     if not surname:
         return True  # No author metadata to verify against; don't block on it.
+    if (
+        unlisted_author_ok
+        and _release_author(release) is None
+        and _is_whole_title(book, release.title or "")
+    ):
+        # The source lists no author for this release (a scan, a comic, a CBR) and its whole
+        # name is the book's title: there is nobody to contradict, so the title decides.
+        return True
     haystack = set(_tokens(release.title)) | set(_tokens(release.indexer))
     extra_author = release.extra.get("author") if isinstance(release.extra, dict) else None
     haystack |= set(_tokens(extra_author if isinstance(extra_author, str) else None))
@@ -338,7 +392,8 @@ def _names_other_work(book: BookMetadata, release_title: str | None) -> bool:
         )
     )
     series = set(_tokens(book.series_name))
-    text = release_title or ""
+    # A file extension ("Dune.epub", "Goths.cbr") is not a word of any work's name.
+    text = _FILE_EXTENSION.sub("", release_title or "")
     parts = [part for part in _SLASH_SPLIT.split(text) if part.strip()]
     holding_parts = [
         part
@@ -451,9 +506,16 @@ def strict_match(
     audiobook_formats: set[str] | None = None,
     ebook_formats: set[str] | None = None,
     languages: list[str] | None = None,
+    unlisted_author_ok: bool = False,
 ) -> bool:
-    """Return True only if the release confidently matches the requested book and format."""
-    return _author_match(book, release) and _matches_besides_author(
+    """Return True only if the release confidently matches the requested book and format.
+
+    ``unlisted_author_ok`` is for a search made on the title alone: a release that lists no
+    author is then judged by its whole title instead of being refused for naming nobody.
+    """
+    return _author_match(
+        book, release, unlisted_author_ok=unlisted_author_ok
+    ) and _matches_besides_author(
         release,
         book,
         content_type=content_type,
@@ -1793,8 +1855,15 @@ def auto_download_request(
     source_errors: list[str] = []
     skipped_pack = False
 
-    def _walk(searched_book: BookMetadata) -> AutoDownloadOutcome | None:
-        """Search the sources in priority order; the first with a strict match wins."""
+    def _walk(
+        searched_book: BookMetadata, *, title_only: bool = False
+    ) -> AutoDownloadOutcome | None:
+        """Search the sources in priority order; the first with a strict match wins.
+
+        ``title_only`` searches each source on the title alone (no author, no language
+        filter, as the manual search does) and lets a release that lists no author pass on
+        its whole title.
+        """
         nonlocal skipped_pack
         for source_name in sources:
             if cycle_expired():
@@ -1810,6 +1879,9 @@ def auto_download_request(
                 expand_search=True,
                 content_type=content_type,
                 user_id=coerce_int(request_row.get("user_id"), 0) or None,
+                manual_query=(searched_book.search_title or searched_book.title)
+                if title_only
+                else None,
             )
             if search_error:
                 source_errors.append(f"{source_name}: {search_error}")
@@ -1822,7 +1894,8 @@ def auto_download_request(
             }
             releases = [r for r in releases if (r.source, r.source_id) not in failed_releases]
             if not any(
-                strict_match(release, searched_book, **match_kwargs) for release in releases
+                strict_match(release, searched_book, unlisted_author_ok=title_only, **match_kwargs)
+                for release in releases
             ):
                 lookup_error = _fill_missing_authors(releases, searched_book, match_kwargs)
                 if lookup_error:
@@ -1830,7 +1903,9 @@ def auto_download_request(
             candidates = [
                 release
                 for release in releases
-                if strict_match(release, searched_book, **match_kwargs)
+                if strict_match(
+                    release, searched_book, unlisted_author_ok=title_only, **match_kwargs
+                )
             ]
             chosen = None
             release_data: dict[str, Any] = {}
@@ -1909,6 +1984,18 @@ def auto_download_request(
                         label,
                         title,
                     )
+                return outcome
+        if content_type == "ebook" and _author_surname_tokens(book) and not cycle_expired():
+            # Still nothing. Some sources hold a book under its title alone, which a query
+            # carrying the author (or a language filter) cannot find, so ask once more with
+            # the title only. Ebooks only: a wrong audiobook costs hours of download.
+            logger.info(
+                "auto-download: request %s (%s): no strict match, trying the title alone",
+                request_id,
+                book.title,
+            )
+            outcome = _walk(book, title_only=True)
+            if outcome is not None:
                 return outcome
 
     if source_errors:
