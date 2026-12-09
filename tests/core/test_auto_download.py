@@ -3807,6 +3807,47 @@ class TestSettleDeliveryStatesFromHistory:
         )
         assert self._state(user_db, rid) == "cancelled"
 
+    @pytest.mark.parametrize("state", ["resolving", "locating"])
+    def test_a_finished_download_moves_the_request_off_resolving_and_locating(self, user_db, state):
+        # A quick direct download can finish between two status polls, and the request is
+        # then left saying it is still being resolved for good.
+        rid = self._fulfilled(user_db, state=state, delivery_updated_at="2026-12-08T07:44:07+00:00")
+        self._record(user_db, rid, "complete", None, ended="2026-12-08T07:44:30+00:00")
+
+        assert (
+            auto_download.settle_delivery_states_from_history(user_db, db_path=user_db._db_path)
+            == 1
+        )
+        assert self._state(user_db, rid) == "complete"
+
+    def test_a_request_resolving_with_a_download_still_active_is_left_alone(self, user_db):
+        rid = self._fulfilled(
+            user_db, state="resolving", delivery_updated_at="2026-12-08T07:44:07+00:00"
+        )
+        DownloadHistoryService(user_db._db_path).record_download(
+            task_id="live-resolving",
+            user_id=None,
+            username=None,
+            request_id=rid,
+            source="audiobookbay",
+            source_display_name=None,
+            title="A book",
+            author=None,
+            file_format=None,
+            size=None,
+            preview=None,
+            content_type="audiobook",
+            downloads=None,
+            origin="requested",
+            retry_payload=None,
+        )
+
+        assert (
+            auto_download.settle_delivery_states_from_history(user_db, db_path=user_db._db_path)
+            == 0
+        )
+        assert self._state(user_db, rid) == "resolving"
+
     def test_a_row_that_ended_before_the_request_last_changed_is_left_alone(self, user_db):
         rid = self._fulfilled(
             user_db, state="queued", delivery_updated_at="2026-10-16T20:56:38+00:00"

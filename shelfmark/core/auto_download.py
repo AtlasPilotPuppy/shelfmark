@@ -1125,8 +1125,16 @@ def _failed_release_keys(book_data: object) -> set[tuple[str, str]]:
 
 # Delivery states that say a task is alive. Only the status poll moves a request off them, and a
 # finished task leaves the queue an hour after it ends, so with nobody watching they can stay
-# for good.
-_LIVE_DELIVERY_STATES = frozenset({QueueStatus.QUEUED.value, QueueStatus.DOWNLOADING.value})
+# for good. That includes "resolving" and "locating", the steps before the transfer starts: a
+# quick direct download can run through them and finish between two polls.
+_LIVE_DELIVERY_STATES = frozenset(
+    {
+        QueueStatus.QUEUED.value,
+        QueueStatus.RESOLVING.value,
+        QueueStatus.LOCATING.value,
+        QueueStatus.DOWNLOADING.value,
+    }
+)
 _SETTLED_STATUSES = frozenset(
     {QueueStatus.COMPLETE.value, QueueStatus.ERROR.value, QueueStatus.CANCELLED.value}
 )
