@@ -236,6 +236,12 @@ def _format_match(
         # Reject things that are clearly an ebook and nothing else.
         return _audiobook_signal(release, audiobook_formats) and fmt not in EBOOK_FORMAT_MARKERS
 
+    # A file in an ebook format that is not enabled is dropped after the download ("format
+    # not supported"), whatever label its source gives it: Libgen and Anna's Archive call
+    # every file an ebook, a PDF included.
+    if fmt in EBOOK_FORMAT_MARKERS and fmt not in ebook_formats:
+        return False
+
     # A format named as a whole word anywhere in the name ("Dune.epub", "(epub)", "[EPUB]")
     # counts: Newznab releases, and Prowlarr ones outside MyAnonamouse, carry no format and
     # only the generic "book" content type, so the name is their only signal. Whole words

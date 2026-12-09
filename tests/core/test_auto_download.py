@@ -1336,6 +1336,24 @@ class TestContentTypeAwareMatching:
             release, "ebook", AUDIOBOOK_FORMATS, {"epub", "azw3", "mobi"}
         )
 
+    def test_a_release_in_a_format_that_is_not_enabled_is_not_a_match(self):
+        # Libgen and Anna's Archive label every file "ebook". A PDF that is not in the
+        # supported formats is dropped after the download ("format not supported"), so
+        # matching it spends the request on a file that cannot be kept.
+        pdf = _release(
+            title="Dune", format="pdf", content_type="ebook", protocol=ReleaseProtocol.HTTP
+        )
+        epub = _release(
+            title="Dune", format="epub", content_type="ebook", protocol=ReleaseProtocol.HTTP
+        )
+        unnamed = _release(
+            title="Dune", format=None, content_type="ebook", protocol=ReleaseProtocol.HTTP
+        )
+
+        assert not self._ebook_format_match(pdf)
+        assert self._ebook_format_match(epub)
+        assert self._ebook_format_match(unnamed)
+
     def test_a_usenet_release_naming_its_format_matches_an_ebook_request(self):
         release = self._usenet("Rick Rubin - The Creative Act (retail) (epub)")
         book = _book(title="The Creative Act", authors=["Rick Rubin"])
@@ -2816,6 +2834,24 @@ class TestTitleOnlyFallback:
         assert outcome.source == "direct_download"
         assert calls[-1] == ("direct_download", self.GOTHS)
         assert all(manual is None for _source, manual in calls[:-1])
+
+    def test_a_format_that_cannot_be_kept_does_not_stop_the_title_alone_search(
+        self, user_db, monkeypatch
+    ):
+        # The own query finds a PDF credited to the author; PDF is not an enabled format, so
+        # it is no match and the title-alone search gets its turn and finds the CBZ.
+        monkeypatch.setattr(
+            auto_download, "_ebook_formats", lambda: {"epub", "mobi", "azw3", "cbz", "cbr"}
+        )
+        pdf = self._listed(self.GOTHS, author="René Goscinny", fmt="pdf", source_id="pdf")
+        pdf.extra["author"] = "René Goscinny"
+        pdf.content_type = "ebook"
+        cbz = self._listed(self.GOTHS, fmt="cbz", source_id="cbz")
+
+        outcome, calls = self._run(user_db, monkeypatch, [cbz], own_query_releases=[pdf])
+
+        assert outcome.status == "queued"
+        assert calls[-1][1] == self.GOTHS
 
     def test_the_own_query_still_wins_without_a_second_search(self, user_db, monkeypatch):
         own = [self._listed(self.GOTHS, author="René Goscinny", fmt="epub", source_id="own")]
