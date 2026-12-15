@@ -381,8 +381,13 @@ class NewznabSource(ReleaseSource):
             logger.warning("Newznab: no search query available")
             return []
 
-        # Category selection — omit categories when expanding search
-        categories = None if expand_search else _configured_categories(content_type)
+        # Category selection. An expanded search drops the category filter as well, but a
+        # general-purpose indexer then fills its page of 100 with TV, movies and games before
+        # the books, so the filtered search runs first and the expanded one adds to it.
+        categories = _configured_categories(content_type)
+        category_sets: list[list[int] | None] = (
+            [categories, None] if expand_search else [categories]
+        )
 
         auto_expand = config.get("NEWZNAB_AUTO_EXPAND", False)
         deadline = time.monotonic() + NEWZNAB_SEARCH_TIMEOUT_SECONDS
@@ -410,10 +415,15 @@ class NewznabSource(ReleaseSource):
                                 query,
                             )
 
-                        raw = connection.client.search(query=query, categories=categories)
+                        raw = []
+                        for category_set in category_sets:
+                            _check_timeout()
+                            raw.extend(
+                                connection.client.search(query=query, categories=category_set)
+                            )
 
                         # Auto-expand: retry without category filter if no results
-                        if not raw and categories and auto_expand:
+                        if not raw and not expand_search and auto_expand:
                             _check_timeout()
                             logger.info(
                                 "Newznab [%s]: no results for '%s' with category filter, "

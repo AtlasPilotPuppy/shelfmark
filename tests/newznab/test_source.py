@@ -412,6 +412,36 @@ class TestSearch:
         _, kwargs = client.search.call_args
         assert kwargs["categories"] is None
 
+    def test_expanded_search_asks_for_the_categories_first(self, monkeypatch):
+        # A general-purpose indexer fills a 100-result page with TV and movies when the category
+        # filter is dropped, so books can fall off it: the filtered search runs first.
+        client = MagicMock()
+        client.search.return_value = []
+        src = self._patched_source(monkeypatch, client)
+        book = _make_book()
+        src.search(book, _make_plan(book), expand_search=True, content_type="audiobook")
+        asked = [call.kwargs["categories"] for call in client.search.call_args_list]
+        assert asked[0] == [3030]
+        assert asked[-1] is None
+
+    def test_expanded_search_adds_to_the_category_results(self, monkeypatch):
+        client = MagicMock()
+        in_category = _make_result(guid="https://indexer.example.com/nzb/1", title="Dune [01/10]")
+        elsewhere = _make_result(guid="https://indexer.example.com/nzb/2", title="Dune (odd cat)")
+        client.search.side_effect = [[in_category], [in_category, elsewhere]]
+        src = self._patched_source(monkeypatch, client)
+        book = _make_book()
+        results = src.search(book, _make_plan(book), expand_search=True, content_type="ebook")
+        assert sorted(r.title for r in results) == ["Dune (odd cat)", "Dune [01/10]"]
+
+    def test_a_plain_search_still_makes_one_filtered_request(self, monkeypatch):
+        client = MagicMock()
+        client.search.return_value = []
+        src = self._patched_source(monkeypatch, client)
+        book = _make_book()
+        src.search(book, _make_plan(book), content_type="ebook")
+        assert [c.kwargs["categories"] for c in client.search.call_args_list] == [[7000]]
+
     def test_deduplicates_results_by_guid(self, monkeypatch):
         dup = _make_result(guid="same-guid")
         client = MagicMock()
