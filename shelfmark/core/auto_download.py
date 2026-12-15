@@ -699,17 +699,48 @@ def _peer_rank(release: Release) -> tuple[int, int, int]:
     )
 
 
-def _release_sort_key(release: Release, content_type: str) -> tuple[int, ...]:
-    """Best format first, then the copy others chose (download count, then seeders), then how
-    well the peer can serve it (Soulseek), then size."""
+PREFER_USENET_SETTING = "AUTO_DOWNLOAD_PREFER_USENET"
+
+
+def _prefer_usenet() -> bool:
+    """Whether a Usenet release is preferred to a torrent that matches as well."""
+    return bool(app_config.get(PREFER_USENET_SETTING, False))
+
+
+def _is_usenet(release: Release) -> bool:
+    from shelfmark.release_sources import ReleaseProtocol
+
+    return release.protocol == ReleaseProtocol.NZB
+
+
+def _usenet_grabs(release: Release) -> int:
+    """How often other users fetched a Usenet release (the indexer's count); 0 for the rest."""
+    if not _is_usenet(release) or not isinstance(release.extra, dict):
+        return 0
+    return coerce_int(release.extra.get("grabs"), 0)
+
+
+def _release_sort_key(
+    release: Release, content_type: str, *, prefer_usenet: bool | None = None
+) -> tuple[int, ...]:
+    """Best format first, then a Usenet release over a torrent when that is asked for, then the
+    copy others chose (download count, then seeders, then the indexer's grabs), then how well
+    the peer can serve it (Soulseek), then size.
+
+    ``prefer_usenet`` lets a caller that ranks many releases read the setting once.
+    """
+    if prefer_usenet is None:
+        prefer_usenet = _prefer_usenet()
     if content_type == "audiobook":
         rank = _FORMAT_RANK.get(_audiobook_format(release), 0)
     else:
         rank = _EBOOK_FORMAT_RANK.get(_ebook_format(release), 0)
     return (
         rank,
+        1 if prefer_usenet and _is_usenet(release) else 0,
         _download_count(release),
         release.seeders or 0,
+        _usenet_grabs(release),
         *_peer_rank(release),
         release.size_bytes or 0,
     )
@@ -986,7 +1017,11 @@ def _demote_dead_sources(ranked: list[Release], dead_peers: frozenset[str]) -> l
 def pick_best_release(releases: list[Release], content_type: str = "audiobook") -> Release | None:
     if not releases:
         return None
-    return max(releases, key=lambda release: _release_sort_key(release, content_type))
+    prefer_usenet = _prefer_usenet()
+    return max(
+        releases,
+        key=lambda release: _release_sort_key(release, content_type, prefer_usenet=prefer_usenet),
+    )
 
 
 def build_release_data(release: Release, book: BookMetadata, content_type: str) -> dict[str, Any]:
@@ -1985,8 +2020,11 @@ def auto_download_request(
             ]
             chosen = None
             release_data: dict[str, Any] = {}
+            prefer_usenet = _prefer_usenet()
             ranked = sorted(
-                candidates, key=lambda r: _release_sort_key(r, content_type), reverse=True
+                candidates,
+                key=lambda r: _release_sort_key(r, content_type, prefer_usenet=prefer_usenet),
+                reverse=True,
             )
             thin = _undersized_copies(ranked, content_type)
             ranked = _demote_undersized(ranked, content_type)
