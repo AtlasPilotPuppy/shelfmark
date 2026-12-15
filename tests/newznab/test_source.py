@@ -134,6 +134,13 @@ class TestResultToRelease:
         assert r.size == "395.8 MB"
         assert r.content_type == "audiobook"
 
+    def test_torznab_attrs_are_kept_for_the_release_checks(self):
+        r = _newznab_result_to_release(
+            _make_result(torznabAttrs={"password": "1", "files": "3"}, files=3)
+        )
+        assert r.extra["torznab_attrs"] == {"password": "1", "files": "3"}
+        assert r.extra["files"] == 3
+
     def test_freeleech_flag_detected_via_download_volume(self):
         r = _newznab_result_to_release(_make_result(downloadVolumeFactor=0.0))
         assert r.extra["freeleech"] is True

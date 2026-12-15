@@ -270,6 +270,8 @@ def _newznab_result_to_release(
             "grabs": result.get("grabs"),
             "author": result.get("author"),
             "book_title": result.get("bookTitle"),
+            # The indexer's own attributes (password, files, ...) for the release checks.
+            "torznab_attrs": result.get("torznabAttrs"),
         },
     )
 

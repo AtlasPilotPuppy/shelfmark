@@ -1724,6 +1724,129 @@ def test_without_a_shared_dict_each_request_still_builds_its_own_provider(user_d
     assert len(built) == 2
 
 
+class TestUsenetFragmentGuard:
+    """A Usenet release is named after one file of its set. A counter in that name ("[2/8]")
+    is the number of files in the set, and the release's own file count says whether it
+    holds them all: "[01/15]" with 15 files is the whole audiobook, "[31/31]" with 6 files
+    is one chapter of it."""
+
+    @staticmethod
+    def _nzb(title, *, files=None, content_type="book", **extra):
+        return _release(
+            title=title,
+            format=None,
+            content_type=content_type,
+            protocol=ReleaseProtocol.NZB,
+            seeders=None,
+            extra={"files": files, **extra},
+        )
+
+    def _audio(self, title, files):
+        return self._nzb(title, files=files, content_type="audiobook")
+
+    def test_a_set_holding_every_counted_file_is_a_match(self):
+        release = self._audio(
+            'Matt Dinniman - Dungeon Crawler Carl (Unabr - 64k [2021]) [01/15] - "Dungeon Crawler Carl.par2"',
+            15,
+        )
+
+        assert auto_download.strict_match(release, _book(), content_type="audiobook")
+
+    def test_one_chapter_of_a_set_is_not(self):
+        release = self._audio(
+            '[NMR] [ Dungeon Crawler Carl ]-[31/31] "Matt Dinniman - Dungeon Crawler Carl - 22.mp3"',
+            6,
+        )
+
+        assert not auto_download.strict_match(release, _book(), content_type="audiobook")
+
+    def test_a_counter_the_file_count_cannot_confirm_is_not_a_match(self):
+        release = self._audio(
+            '[2/8] - "Matt Dinniman - Dungeon Crawler Carl (Unabridged).rar"', None
+        )
+
+        assert not auto_download.strict_match(release, _book(), content_type="audiobook")
+
+    @pytest.mark.parametrize(
+        "title",
+        [
+            "Matt Dinniman - Dungeon Crawler Carl [M4B] 03of29",
+            'Matt Dinniman - Dungeon Crawler Carl "01 of 60.mp3" 03/38',
+            "Matt Dinniman - Dungeon Crawler Carl (Unabridged) (03/38)",
+        ],
+    )
+    def test_each_counter_notation_is_read(self, title):
+        assert not auto_download.strict_match(
+            self._audio(title, 2), _book(), content_type="audiobook"
+        )
+
+    def test_a_release_with_no_counter_is_judged_by_its_name_alone(self):
+        release = self._audio("Matt Dinniman - Dungeon Crawler Carl (Unabridged) MP3", None)
+
+        assert auto_download.strict_match(release, _book(), content_type="audiobook")
+
+    def test_a_number_that_is_not_a_counter_is_ignored(self):
+        # "24/7" and "9 of 5" put the larger number first: not "n of m files".
+        release = self._audio("Matt Dinniman - Dungeon Crawler Carl (Unabridged) 24/7 9 of 5", None)
+
+        assert auto_download.strict_match(release, _book(), content_type="audiobook")
+
+    def test_an_ebook_posted_in_a_batch_is_a_match(self):
+        # "(100/267)" is the file's place in a 267-file posting, not a set of 267 parts.
+        release = self._nzb(
+            'New eBooks Trainpack 2025-155 - "Matt Dinniman - Dungeon Crawler Carl (retail) (epub).epub" (100/267)',
+            files=3,
+        )
+
+        assert auto_download.strict_match(release, _book(), content_type="ebook")
+
+    @pytest.mark.parametrize(
+        "title",
+        [
+            '[2/8] - "Matt Dinniman - Dungeon Crawler Carl (epub).7z.001"',
+            '[1/8] - "Matt Dinniman - Dungeon Crawler Carl (epub).par2"',
+            '[3/8] - "Matt Dinniman - Dungeon Crawler Carl (epub).r02"',
+        ],
+    )
+    def test_an_ebook_volume_of_an_unfinished_set_is_not(self, title):
+        assert not auto_download.strict_match(
+            self._nzb(title, files=3), _book(), content_type="ebook"
+        )
+
+    def test_an_ebook_volume_of_a_whole_set_is_a_match(self):
+        release = self._nzb('[1/8] - "Matt Dinniman - Dungeon Crawler Carl (epub).par2"', files=8)
+
+        assert auto_download.strict_match(release, _book(), content_type="ebook")
+
+    def test_a_reply_to_a_request_is_a_match(self):
+        # Checked by downloading one: a "Re: REQ" post is the requested file, posted as an answer.
+        release = self._nzb(
+            'Re: REQ (TIA) Matt Dinniman - Dungeon Crawler Carl - "Dinniman, Matt - Dungeon Crawler Carl (R).epub"',
+            files=2,
+        )
+
+        assert auto_download.strict_match(release, _book(), content_type="ebook")
+
+    def test_a_torrent_is_not_judged_by_usenet_counters(self):
+        release = _release(
+            title='[1/8] - "Matt Dinniman - Dungeon Crawler Carl (epub).par2"',
+            format="epub",
+            protocol=ReleaseProtocol.TORRENT,
+        )
+
+        assert auto_download.strict_match(release, _book(), content_type="ebook")
+
+    @pytest.mark.parametrize(("password", "expected"), [("0", True), ("1", False), ("2", False)])
+    def test_a_password_protected_release_is_not_a_match(self, password, expected):
+        release = self._nzb(
+            "Matt Dinniman - Dungeon Crawler Carl (retail) (epub)",
+            files=3,
+            torznab_attrs={"password": password},
+        )
+
+        assert auto_download.strict_match(release, _book(), content_type="ebook") is expected
+
+
 class TestPackGuard:
     @pytest.mark.parametrize(
         "pack_title",

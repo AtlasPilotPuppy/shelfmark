@@ -423,6 +423,57 @@ def _seeders_ok(release: Release, min_seeders: int) -> bool:
     return release.seeders >= min_seeders
 
 
+# A Usenet release is named after one of the files it holds. A counter in that name ("[2/8]",
+# "(04/17)", "03of29") says how many files the whole set has, and the release's own file count
+# (sent by an indexer asked for the extended attributes) says whether it holds them all:
+# "[01/15]" with 15 files is the whole audiobook, "[31/31]" with 6 files is one chapter of it.
+_FILE_COUNTERS = (
+    re.compile(r"[\[(]\s*(\d{1,4})\s*/\s*(\d{1,4})\s*[\])]"),
+    re.compile(r"(?<![\d/])(\d{1,4})\s*/\s*(\d{1,4})(?![\d/])"),
+    re.compile(r"(?<!\d)(\d{1,4})\s*of\s*(\d{1,4})(?!\d)", re.IGNORECASE),
+)
+# The volumes and companions of a split set: a piece of the book, never the book.
+_SET_VOLUME = re.compile(
+    r"\.(?:part\d+\.rar|r\d{2,3}|(?:7z|zip|rar)\.\d{3}|par2|sfv|nfo|srr)\b|\.vol\d+[+-]\d+",
+    re.IGNORECASE,
+)
+
+
+def _expected_files(title: str) -> int:
+    """How many files a counter in the name says the whole set has; 0 when it has none."""
+    expected = 0
+    for pattern in _FILE_COUNTERS:
+        for match in pattern.finditer(title):
+            number, total = int(match.group(1)), int(match.group(2))
+            if 1 <= number <= total:
+                expected = max(expected, total)
+    return expected
+
+
+def _unusable_usenet_release(release: Release, content_type: str) -> bool:
+    """True for a Usenet release that cannot be fetched as a whole book.
+
+    It is password protected, or it is part of a set: its name counts more files than it
+    holds. An audiobook is always several files, so there the counter decides. For an ebook a
+    counter is often only the file's place in a batch posting ("(100/267)" for one epub), so
+    only a split archive or a par2/sfv/nfo companion whose set is not all there is refused. A
+    count the indexer did not send cannot confirm a counter, so that release is passed over.
+    """
+    from shelfmark.release_sources import ReleaseProtocol
+
+    if release.protocol != ReleaseProtocol.NZB:
+        return False
+    extra = release.extra if isinstance(release.extra, dict) else {}
+    attrs = extra.get("torznab_attrs")
+    if isinstance(attrs, dict) and coerce_int(attrs.get("password"), 0) > 0:
+        return True
+    title = release.title or ""
+    expected = _expected_files(title)
+    if not expected or coerce_int(extra.get("files"), 0) >= expected:
+        return False
+    return content_type == "audiobook" or bool(_SET_VOLUME.search(title))
+
+
 def _listing_is_bundle(release: Release, book: BookMetadata) -> bool:
     """True when the source's own listing title names a multi-book pack.
 
@@ -551,6 +602,7 @@ def _matches_besides_author(
         and not _names_derivative(book, release.title)
         and not is_bundle_title(release.title, book.search_title or book.title)
         and not _listing_is_bundle(release, book)
+        and not _unusable_usenet_release(release, content_type)
         and _format_match(release, content_type, audio, ebook)
         and _seeders_ok(release, min_seeders)
         and _language_ok(release, languages)
