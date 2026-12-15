@@ -120,6 +120,8 @@ class NewznabClient:
             "q": query,
             "limit": limit,
             "offset": offset,
+            # nZEDb-style indexers send files, grabs and password only when asked.
+            "extended": 1,
         }
         if categories:
             params["cat"] = ",".join(str(c) for c in categories)
