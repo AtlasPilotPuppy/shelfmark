@@ -1271,6 +1271,45 @@ class TestDownloadCountRanking:
         assert auto_download.pick_best_release([few, many], "audiobook") is many
 
 
+class TestEbookFormatFromName:
+    """Newznab releases, and Prowlarr ones outside MyAnonamouse, carry no format: the name is
+    the only place that says "epub" or "pdf", so it has to rank them."""
+
+    @staticmethod
+    def _named(title, **overrides):
+        return _release(
+            title=title,
+            format=None,
+            content_type="book",
+            protocol=ReleaseProtocol.NZB,
+            seeders=None,
+            **overrides,
+        )
+
+    def test_an_epub_in_the_name_outranks_a_larger_pdf(self):
+        pdf = self._named("Matt Dinniman - Dungeon Crawler Carl (pdf)", size_bytes=90_000_000)
+        epub = self._named("Matt Dinniman - Dungeon Crawler Carl (epub)", size_bytes=2_000_000)
+
+        assert auto_download.pick_best_release([pdf, epub], "ebook") is epub
+
+    def test_the_best_format_a_name_lists_counts(self):
+        mobi = self._named("Matt Dinniman - Dungeon Crawler Carl (mobi)", size_bytes=9_000_000)
+        both = self._named("Matt Dinniman - Dungeon Crawler Carl (mobi, epub)", size_bytes=1_000)
+
+        assert auto_download.pick_best_release([mobi, both], "ebook") is both
+
+    def test_a_format_label_is_used_before_the_name(self):
+        labelled = _release(format="epub", title="Matt Dinniman - Dungeon Crawler Carl (pdf)")
+
+        assert auto_download._release_sort_key(labelled, "ebook")[0] == 4
+
+    def test_a_word_that_only_contains_a_format_is_not_one(self):
+        mobile = self._named("Mobile Dungeon Crawler Carl - Matt Dinniman", size_bytes=9_000_000)
+        epub = self._named("Matt Dinniman - Dungeon Crawler Carl (epub)", size_bytes=1_000)
+
+        assert auto_download.pick_best_release([mobile, epub], "ebook") is epub
+
+
 class TestContentTypeAwareMatching:
     def test_epub_matches_an_ebook_request_but_not_an_audiobook_one(self):
         release = _release(format="epub", title="Dungeon Crawler Carl - Matt Dinniman.epub")

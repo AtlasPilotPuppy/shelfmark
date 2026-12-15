@@ -607,6 +607,16 @@ def _audiobook_format(release: Release) -> str:
     return fmt
 
 
+def _ebook_format(release: Release) -> str:
+    """The release's ebook format. Newznab releases, and Prowlarr ones outside MyAnonamouse,
+    carry none, so the best format word in the name stands in for it."""
+    fmt = (release.format or "").strip().lower()
+    if fmt in _EBOOK_FORMAT_RANK:
+        return fmt
+    named = [word for word in _tokens(release.title) if word in _EBOOK_FORMAT_RANK]
+    return max(named, key=_EBOOK_FORMAT_RANK.__getitem__, default=fmt)
+
+
 def _peer_rank(release: Release) -> tuple[int, int, int]:
     """How well the peer holding a Soulseek release can serve it: a free upload slot, then a
     short queue, then upload speed. Releases without those details (every other source) all
@@ -627,7 +637,7 @@ def _release_sort_key(release: Release, content_type: str) -> tuple[int, ...]:
     if content_type == "audiobook":
         rank = _FORMAT_RANK.get(_audiobook_format(release), 0)
     else:
-        rank = _EBOOK_FORMAT_RANK.get((release.format or "").strip().lower(), 0)
+        rank = _EBOOK_FORMAT_RANK.get(_ebook_format(release), 0)
     return (
         rank,
         _download_count(release),
