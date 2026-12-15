@@ -115,6 +115,25 @@ class TestResultToRelease:
         r = _newznab_result_to_release(_make_result(categories=[2000]), "ebook", [8010])
         assert r.content_type == "other"
 
+    def test_nzedb_feed_item_keeps_its_size_and_category(self):
+        # An nZEDb feed has no <size> element and a text <category>: both come from attrs.
+        from shelfmark.release_sources.prowlarr.torznab import parse_torznab_xml
+
+        xml_text = """<?xml version="1.0"?>
+<rss xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel><item>
+  <title>Tara Author - A Memoir (Unabr - 64k) [01/15] - "A Memoir.par2"</title>
+  <link>https://indexer.example/getnzb/x.nzb</link>
+  <category>Audio &gt; Audiobook</category>
+  <enclosure url="https://indexer.example/getnzb/x.nzb" length="415000000" type="application/x-nzb"/>
+  <newznab:attr name="category" value="3030"/>
+  <newznab:attr name="size" value="415000000"/>
+</item></channel></rss>"""
+        result = parse_torznab_xml(xml_text)[0]
+        r = _newznab_result_to_release(result, "ebook")
+        assert r.size_bytes == 415000000
+        assert r.size == "395.8 MB"
+        assert r.content_type == "audiobook"
+
     def test_freeleech_flag_detected_via_download_volume(self):
         r = _newznab_result_to_release(_make_result(downloadVolumeFactor=0.0))
         assert r.extra["freeleech"] is True

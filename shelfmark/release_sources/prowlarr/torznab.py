@@ -117,6 +117,7 @@ def parse_torznab_xml(xml_text: str) -> list[dict[str, Any]]:
 
         # Collect torznab/newznab attr elements (namespaced).
         attrs: dict[str, str] = {}
+        category_attrs: list[str] = []
         tags: list[str] = []
         for el in item.iter():
             if _local_name(el.tag) != "attr":
@@ -128,8 +129,22 @@ def parse_torznab_xml(xml_text: str) -> list[dict[str, Any]]:
             if name == "tag" and value:
                 tags.append(value)
                 continue
+            if name == "category" and value:
+                category_attrs.append(value)
             if value:
                 attrs[name] = value
+
+        # An nZEDb-style Newznab feed (DrunkenSlug and others) has no <size> element and gives
+        # the category as a label ("Books > Ebook"): the size is an attr and the enclosure
+        # length, and the id is a category attr, once for each level it lists.
+        if size is None:
+            size = _coerce_int(attrs.get("size")) or _coerce_int(
+                enclosure.get("length") if enclosure is not None else None
+            )
+        for value in category_attrs:
+            cat_id = _coerce_int(value)
+            if cat_id is not None and cat_id not in categories:
+                categories.append(cat_id)
 
         seeders = _coerce_int(attrs.get("seeders"))
         peers = _coerce_int(attrs.get("peers"))

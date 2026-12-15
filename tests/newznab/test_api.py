@@ -149,6 +149,20 @@ class TestSearch:
         assert len(captured) == 1
         assert captured[0]["cat"] == "7000,3030"
 
+    def test_asks_for_the_extended_attributes(self):
+        # files / grabs / password only come with extended=1; nZEDb-style indexers omit them otherwise.
+        client = NewznabClient("http://nzbhydra:5076", "key")
+        captured: list = []
+
+        def fake_get(params, accept_xml=False):
+            captured.append(params.copy())
+            return _make_response(NZB_XML)
+
+        with patch.object(client, "_get", side_effect=fake_get):
+            client.search(query="book")
+
+        assert captured[0]["extended"] == 1
+
     def test_omits_category_when_none(self):
         client = NewznabClient("http://nzbhydra:5076", "key")
         captured: list = []
