@@ -1310,6 +1310,85 @@ class TestEbookFormatFromName:
         assert auto_download.pick_best_release([mobile, epub], "ebook") is epub
 
 
+class TestPreferUsenet:
+    """Within one source (Prowlarr lists both), a Usenet release can be preferred to a torrent
+    that matches as well. Format still decides first, and the setting is off by default."""
+
+    @staticmethod
+    def _nzb(title="Matt Dinniman - Dungeon Crawler Carl (epub)", **overrides):
+        fields = {
+            "title": title,
+            "format": None,
+            "content_type": "book",
+            "protocol": ReleaseProtocol.NZB,
+            "seeders": None,
+        }
+        return _release(**{**fields, **overrides})
+
+    @staticmethod
+    def _torrent(title="Matt Dinniman - Dungeon Crawler Carl (epub)", seeders=500, **overrides):
+        fields = {
+            "title": title,
+            "format": None,
+            "protocol": ReleaseProtocol.TORRENT,
+            "seeders": seeders,
+        }
+        return _release(**{**fields, **overrides})
+
+    @staticmethod
+    def _setting(monkeypatch, value):
+        monkeypatch.setattr(auto_download, "app_config", _Config(AUTO_DOWNLOAD_PREFER_USENET=value))
+
+    def test_a_well_seeded_torrent_wins_when_the_setting_is_off(self, monkeypatch):
+        monkeypatch.setattr(auto_download, "app_config", _Config())
+        nzb, torrent = self._nzb(), self._torrent()
+
+        assert auto_download.pick_best_release([nzb, torrent], "ebook") is torrent
+
+    def test_the_usenet_release_wins_at_the_same_format_when_it_is_on(self, monkeypatch):
+        self._setting(monkeypatch, True)
+        nzb, torrent = self._nzb(), self._torrent()
+
+        assert auto_download.pick_best_release([torrent, nzb], "ebook") is nzb
+
+    def test_format_still_decides_before_the_protocol(self, monkeypatch):
+        self._setting(monkeypatch, True)
+        nzb_pdf = self._nzb("Matt Dinniman - Dungeon Crawler Carl (pdf)")
+        torrent_epub = self._torrent()
+
+        assert auto_download.pick_best_release([nzb_pdf, torrent_epub], "ebook") is torrent_epub
+
+    def test_an_audiobook_nzb_wins_over_a_torrent_in_the_same_format(self, monkeypatch):
+        self._setting(monkeypatch, True)
+        nzb = self._nzb("Matt Dinniman - Dungeon Crawler Carl [M4B]", content_type="audiobook")
+        torrent = self._torrent("Matt Dinniman - Dungeon Crawler Carl [M4B]", format="m4b")
+
+        assert auto_download.pick_best_release([torrent, nzb], "audiobook") is nzb
+
+    def test_the_more_grabbed_usenet_release_comes_first(self, monkeypatch):
+        monkeypatch.setattr(auto_download, "app_config", _Config())
+        few = self._nzb(extra={"grabs": 4}, size_bytes=9_000_000)
+        many = self._nzb(extra={"grabs": 900}, size_bytes=1_000_000)
+
+        assert auto_download.pick_best_release([few, many], "ebook") is many
+
+    def test_the_sort_key_reads_the_setting_once_per_pass(self, monkeypatch):
+        reads = []
+
+        class _Counting(_Config):
+            def get(self, key, default=None, user_id=None):
+                reads.append(key)
+                return super().get(key, default, user_id)
+
+        monkeypatch.setattr(
+            auto_download, "app_config", _Counting(AUTO_DOWNLOAD_PREFER_USENET=True)
+        )
+        releases = [self._nzb(source_id=f"r{i}") for i in range(5)]
+        auto_download.pick_best_release(releases, "ebook")
+
+        assert reads.count("AUTO_DOWNLOAD_PREFER_USENET") == 1
+
+
 class TestContentTypeAwareMatching:
     def test_epub_matches_an_ebook_request_but_not_an_audiobook_one(self):
         release = _release(format="epub", title="Dungeon Crawler Carl - Matt Dinniman.epub")

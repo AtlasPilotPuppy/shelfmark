@@ -219,6 +219,16 @@ def hardcover_sync_settings() -> list[SettingsField]:
             options=_ebook_source_options,
             default=[],
         ),
+        CheckboxField(
+            key="AUTO_DOWNLOAD_PREFER_USENET",
+            label="Prefer Usenet to torrents",
+            description=(
+                "When a Usenet release and a torrent in the same source match equally well "
+                "(the same format), pick the Usenet one: it needs no seeders. The source "
+                "priority lists still decide which source is tried first."
+            ),
+            default=False,
+        ),
         NumberField(
             key="AUTO_DOWNLOAD_MIN_SEEDERS",
             label="Minimum seeders (torrents)",

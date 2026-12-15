@@ -24,6 +24,14 @@ def test_everything_is_off_by_default():
     assert fields["AUTO_DOWNLOAD_ENABLED"].default is False
 
 
+def test_usenet_is_not_preferred_to_torrents_by_default():
+    field = _field_map()["AUTO_DOWNLOAD_PREFER_USENET"]
+
+    assert field.get_field_type() == "CheckboxField"
+    assert field.default is False
+    assert field.env_supported
+
+
 def test_schedule_and_content_type_defaults():
     fields = _field_map()
 
