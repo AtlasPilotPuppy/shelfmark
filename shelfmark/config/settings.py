@@ -2305,3 +2305,4 @@ register_on_save("advanced", _on_save_advanced)
 # Register the Hardcover Sync settings tab. Imported here (rather than at each
 # settings endpoint) so every code path that imports this module also registers it.
 from shelfmark.config import hardcover_sync_settings as _hardcover_sync_settings  # noqa: E402,F401
+from shelfmark.config import magazines_settings as _magazines_settings  # noqa: E402,F401

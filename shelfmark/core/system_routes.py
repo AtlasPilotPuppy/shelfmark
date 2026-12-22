@@ -192,6 +192,7 @@ def register_system_routes(
             config = {
                 "calibre_web_url": app_config.get("CALIBRE_WEB_URL", ""),
                 "audiobook_library_url": app_config.get("AUDIOBOOK_LIBRARY_URL", ""),
+                "magazines_enabled": bool(str(app_config.get("PRESSARR_URL", "") or "").strip()),
                 "search_page_title": app_config.get("SEARCH_PAGE_TITLE", "Shelfmark"),
                 "debug": app_config.get("DEBUG", False),
                 "build_version": BUILD_VERSION,

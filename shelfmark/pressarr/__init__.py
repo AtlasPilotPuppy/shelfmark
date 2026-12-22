@@ -1,0 +1,1 @@
+"""Pressarr (magazine manager) integration."""

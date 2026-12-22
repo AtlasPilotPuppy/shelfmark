@@ -62,6 +62,7 @@ from shelfmark.core.config import config as app_config
 from shelfmark.core.download_history_service import DownloadHistoryService
 from shelfmark.core.download_recording import register_download_recording
 from shelfmark.core.logger import setup_logger
+from shelfmark.core.magazines_routes import register_magazines_routes
 from shelfmark.core.metadata_routes import register_metadata_routes
 from shelfmark.core.onboarding_routes import register_onboarding_routes
 from shelfmark.core.prefix_middleware import PrefixMiddleware
@@ -182,6 +183,9 @@ _migrate_security_settings()
 
 # Widen audiobook formats for installs that still carry the old m4b/mp3-only default
 migrate_audiobook_format_settings()
+
+# Needs no user database, so it is registered whether or not that one opens.
+register_magazines_routes(app)
 
 # Initialize user database and register multi-user routes
 # If CONFIG_DIR doesn't exist or is read-only, multi-user features will be disabled

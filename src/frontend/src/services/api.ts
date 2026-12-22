@@ -14,6 +14,9 @@ import type {
   MetadataSearchConfig,
   PackBook,
   InspectReleaseResponse,
+  Magazine,
+  MagazineIssue,
+  MagazineSearchResult,
 } from '../types';
 import type {
   ActionResult,
@@ -1203,3 +1206,39 @@ export const updateSelfUser = async (
     body: JSON.stringify(data),
   });
 };
+
+// Magazines (a proxy in front of Pressarr)
+const MAGAZINE_SEARCH_TIMEOUT_MS = 200000;
+const MAGAZINES = `${API_BASE}/magazines`;
+
+export const getMagazines = async (): Promise<{ magazines: Magazine[] }> => {
+  return fetchJSON<{ magazines: Magazine[] }>(MAGAZINES);
+};
+
+export const getMagazineIssues = async (
+  magazineId: number,
+): Promise<{ issues: MagazineIssue[] }> => {
+  return fetchJSON<{ issues: MagazineIssue[] }>(`${MAGAZINES}/${magazineId}/issues`);
+};
+
+export const searchMagazineIssue = async (issueId: number): Promise<MagazineSearchResult> => {
+  return fetchJSON<MagazineSearchResult>(
+    `${MAGAZINES}/issues/${issueId}/search`,
+    { method: 'POST' },
+    MAGAZINE_SEARCH_TIMEOUT_MS,
+  );
+};
+
+export const grabMagazineRelease = async (token: string): Promise<void> => {
+  await fetchJSON(
+    `${MAGAZINES}/grab`,
+    { method: 'POST', body: JSON.stringify({ token }) },
+    MAGAZINE_SEARCH_TIMEOUT_MS,
+  );
+};
+
+export const magazineCoverUrl = (magazineId: number): string => `${MAGAZINES}/${magazineId}/cover`;
+export const magazineIssueCoverUrl = (issueId: number): string =>
+  `${MAGAZINES}/issues/${issueId}/cover`;
+export const magazineIssueFileUrl = (issueId: number): string =>
+  `${MAGAZINES}/issues/${issueId}/file`;

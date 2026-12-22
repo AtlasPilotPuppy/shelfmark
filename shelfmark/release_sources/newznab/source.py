@@ -6,6 +6,7 @@ import re
 import time
 from dataclasses import dataclass
 from hashlib import sha256
+from itertools import product
 from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import urlparse
 
@@ -383,6 +384,14 @@ class NewznabSource(ReleaseSource):
             logger.warning("Newznab: no search query available")
             return []
 
+        # Titles to also ask as t=book: alone and, when known, with the author.
+        book_queries: dict[str, list[str]] = {}
+        if not plan.manual_query:
+            for variant in plan.title_variants:
+                if variant.title:
+                    author = variant.author or plan.author
+                    book_queries[variant.title] = ["", author] if author else [""]
+
         # Category selection. An expanded search drops the category filter as well, but a
         # general-purpose indexer then fills its page of 100 with TV, movies and games before
         # the books, so the filtered search runs first and the expanded one adds to it.
@@ -434,6 +443,17 @@ class NewznabSource(ReleaseSource):
                                 query,
                             )
                             raw = connection.client.search(query=query, categories=None)
+
+                        # Structured book search finds releases the text query misses (and
+                        # misses others), so its results are added, not substituted.
+                        if content_type != "audiobook" and query in book_queries:
+                            for author, category_set in product(book_queries[query], category_sets):
+                                _check_timeout()
+                                raw.extend(
+                                    connection.client.search_book(
+                                        title=query, author=author, categories=category_set
+                                    )
+                                )
 
                         for raw_result in raw:
                             r = dict(raw_result)

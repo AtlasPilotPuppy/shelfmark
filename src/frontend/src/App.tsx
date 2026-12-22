@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { useState, useCallback, useRef, useMemo } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 
 import { ActivitySidebar, SeriesGapModal } from './components/activity';
 import { AdvancedFilters } from './components/AdvancedFilters';
@@ -44,6 +44,7 @@ import { useToast } from './hooks/useToast';
 import { useExternalHashChange, useSyncUrlSearchHash, useUrlSearch } from './hooks/useUrlSearch';
 import { primeUsersCache } from './hooks/useUsersFetch';
 import { LoginPage } from './pages/LoginPage';
+import { MagazinesPage } from './pages/MagazinesPage';
 import {
   getSourceRecordInfo,
   getMetadataBookInfo,
@@ -274,6 +275,7 @@ const AdminSettingsWarmupMount = () => {
 /** The application shell: search, results, the release modal, activity and settings. */
 function App() {
   const location = useLocation();
+  const navigate = useNavigate();
   const { toasts, showToast, removeToast } = useToast();
   const { socket } = useSocket();
 
@@ -2527,6 +2529,9 @@ function App() {
           onSearchChange={handleActiveQueryValueChange}
           onDownloadsClick={toggleDownloadsSidebar}
           onSettingsClick={handleSettingsClick}
+          onMagazinesClick={
+            config?.magazines_enabled ? () => void navigate('/magazines') : undefined
+          }
           isAdmin={requestRoleIsAdmin}
           canAccessSettings={isAuthenticated}
           username={username}
@@ -3077,6 +3082,16 @@ function App() {
                 hideLocalAuth={hideLocalAuth}
                 oidcAutoRedirect={oidcAutoRedirect}
               />
+            )
+          }
+        />
+        <Route
+          path="/magazines"
+          element={
+            authRequired && !isAuthenticated ? (
+              <Navigate to={loginRedirectPath} replace />
+            ) : (
+              <MagazinesPage isAdmin={authIsAdmin || !authRequired} />
             )
           }
         />

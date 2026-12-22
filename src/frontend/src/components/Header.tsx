@@ -36,6 +36,7 @@ interface HeaderProps {
   isLoading?: boolean;
   onDownloadsClick?: () => void;
   onSettingsClick?: () => void;
+  onMagazinesClick?: () => void;
   isAdmin?: boolean;
   canAccessSettings?: boolean;
   statusCounts?: ActivityStatusCounts;
@@ -106,6 +107,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
       isLoading = false,
       onDownloadsClick,
       onSettingsClick,
+      onMagazinesClick,
       isAdmin = false,
       canAccessSettings,
       statusCounts = DEFAULT_STATUS_COUNTS,
@@ -370,6 +372,31 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
     // Icon buttons - reused for both states
     const iconButtonsNode = (
       <div className="flex items-center gap-2">
+        {onMagazinesClick && (
+          <button
+            type="button"
+            onClick={onMagazinesClick}
+            className="hover-action rounded-full p-2 text-gray-900 transition-colors dark:text-gray-100"
+            aria-label="Magazines"
+            title="Magazines"
+          >
+            <svg
+              className="h-5 w-5"
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 24 24"
+              strokeWidth="1.5"
+              stroke="currentColor"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M12 7.5h1.5m-1.5 3h1.5m-7.5 3h7.5m-7.5 3h7.5m3-9h3.375c.621 0 1.125.504 1.125 1.125V18a2.25 2.25 0 01-2.25 2.25M16.5 7.5V18a2.25 2.25 0 002.25 2.25M16.5 7.5V4.875c0-.621-.504-1.125-1.125-1.125H4.125C3.504 3.75 3 4.254 3 4.875V18a2.25 2.25 0 002.25 2.25h13.5M6 7.5h3v3H6v-3z"
+              />
+            </svg>
+          </button>
+        )}
+
         {/* Book Library Button */}
         {calibreWebUrl && (
           <a

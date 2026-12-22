@@ -468,6 +468,32 @@ class TestSearch:
         src.search(book, _make_plan(book), content_type="ebook")
         assert [c.kwargs["categories"] for c in client.search.call_args_list] == [[7000]]
 
+    def test_ebook_search_adds_book_search_results(self, monkeypatch):
+        client = MagicMock()
+        by_query = _make_result(guid="same", title="Dune")
+        by_book = _make_result(guid="other", title="Dune (retail)")
+        client.search.return_value = [by_query]
+        client.search_book.return_value = [by_query, by_book]
+        src = self._patched_source(monkeypatch, client)
+        book = _make_book()
+
+        results = src.search(book, _make_plan(book), content_type="ebook")
+
+        assert sorted(r.title for r in results) == ["Dune", "Dune (retail)"]
+        authors = [c.kwargs["author"] for c in client.search_book.call_args_list]
+        assert authors[0] == ""
+        assert authors[1]
+
+    def test_audiobooks_do_not_use_book_search(self, monkeypatch):
+        client = MagicMock()
+        client.search.return_value = []
+        src = self._patched_source(monkeypatch, client)
+        book = _make_book()
+
+        src.search(book, _make_plan(book), content_type="audiobook")
+
+        client.search_book.assert_not_called()
+
     def test_deduplicates_results_by_guid(self, monkeypatch):
         dup = _make_result(guid="same-guid")
         client = MagicMock()

@@ -23,6 +23,10 @@ def api_endpoint(base_url: str) -> str:
     return base
 
 
+# Base URL -> whether t=book is offered; kept for the life of the process.
+_BOOK_SEARCH_SUPPORT: dict[str, bool] = {}
+
+
 class NewznabClient:
     """Client for any Newznab-compatible indexer API."""
 
@@ -120,9 +124,56 @@ class NewznabClient:
             "q": query,
             "limit": limit,
             "offset": offset,
-            # nZEDb-style indexers send files, grabs and password only when asked.
-            "extended": 1,
         }
+        return self._run_search(params, categories, query)
+
+    def supports_book_search(self) -> bool:
+        """Whether the indexer's caps advertise ``t=book`` with a ``title`` parameter.
+
+        Indexers without it may ignore ``title`` and answer with their newest books, so it is
+        only asked where advertised. A failed caps request is not cached.
+        """
+        cached = _BOOK_SEARCH_SUPPORT.get(self.base_url)
+        if cached is not None:
+            return cached
+        try:
+            text = self._get({"t": "caps"}).text or ""
+        except requests.exceptions.RequestException:
+            logger.warning("Newznab caps request failed: %s", self.base_url)
+            return False
+        tag = re.search(r"<book-search\b[^>]*>", text, re.IGNORECASE)
+        attrs = tag.group(0).lower() if tag else ""
+        params = re.search(r'supportedparams="([^"]*)"', attrs)
+        supported = 'available="yes"' in attrs and bool(
+            params and "title" in params.group(1).split(",")
+        )
+        _BOOK_SEARCH_SUPPORT[self.base_url] = supported
+        return supported
+
+    def search_book(
+        self,
+        title: str,
+        author: str = "",
+        categories: list[int] | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Structured ``t=book`` search; empty where the indexer does not offer it."""
+        if not title or not self.supports_book_search():
+            return []
+
+        params: dict[str, Any] = {
+            "t": "book",
+            "title": title,
+            "author": author or None,
+            "limit": limit,
+        }
+        return self._run_search(params, categories, f"{title} / {author}")
+
+    def _run_search(
+        self, params: dict[str, Any], categories: list[int] | None, query: str
+    ) -> list[dict[str, Any]]:
+        # nZEDb-style indexers send files, grabs and password only when asked.
+        params["extended"] = 1
         if categories:
             params["cat"] = ",".join(str(c) for c in categories)
 

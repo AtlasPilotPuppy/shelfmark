@@ -295,6 +295,7 @@ type BooksOutputMode = 'folder' | 'booklore' | 'email';
 export interface AppConfig {
   calibre_web_url: string;
   audiobook_library_url: string;
+  magazines_enabled?: boolean;
   search_page_title: string;
   debug: boolean;
   build_version: string;
@@ -544,4 +545,50 @@ export interface SearchStatusData {
   book_id: string; // Book ID (may be empty)
   message: string; // Human-readable status message
   phase: 'connecting' | 'searching' | 'downloading' | 'parsing' | 'complete' | 'error';
+}
+
+export interface Magazine {
+  id: number;
+  title: string;
+  publisher: string | null;
+  frequency: string | null;
+  monitored: boolean;
+  has_cover: boolean;
+  issue_count: number;
+  available_count: number;
+}
+
+export interface MagazineIssue {
+  id: number;
+  number: number | string | null;
+  title: string | null;
+  year: number | null;
+  month: number | null;
+  day: number | null;
+  publication_date: string | null;
+  status: string;
+  has_cover: boolean;
+  file: { format: string | null; size: number | null } | null;
+}
+
+interface MagazineRelease {
+  token: string | null;
+  title: string;
+  indexer: string;
+  protocol: string;
+  size: number;
+  age: number | null;
+  seeders: number | null;
+  language: string | null;
+  score: number;
+  ai_verdict: string | null;
+  dropped_reason: string | null;
+  is_blocklisted: boolean;
+  is_winner: boolean;
+}
+
+export interface MagazineSearchResult {
+  results: MagazineRelease[];
+  indexer_error_count: number;
+  auto_grabbed: string | null;
 }

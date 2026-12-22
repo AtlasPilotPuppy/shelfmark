@@ -13,6 +13,7 @@ This document lists all configuration options that can be set via environment va
 - [Downloads](#downloads)
 - [Security](#security)
 - [Hardcover Sync](#hardcover-sync)
+- [Magazines](#magazines)
 - [Network](#network)
 - [Advanced](#advanced)
 - [Prowlarr](#prowlarr)
@@ -1353,6 +1354,26 @@ A copy of an audiobook smaller than this share of the largest copy found for the
 - **Type:** number
 - **Default:** `67`
 - **Constraints:** min: 0, max: 100
+
+</details>
+
+## Magazines
+
+| Variable | Description | Type | Default |
+|----------|-------------|------|---------|
+| `PRESSARR_URL` | Leave empty to hide the Magazines page. | string | _none_ |
+
+<details>
+<summary>Detailed descriptions</summary>
+
+#### `PRESSARR_URL`
+
+**Pressarr URL**
+
+Leave empty to hide the Magazines page.
+
+- **Type:** string
+- **Default:** _none_
 
 </details>
 
