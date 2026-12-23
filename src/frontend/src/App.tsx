@@ -2515,6 +2515,8 @@ function App() {
     ? formatActingAsUserName(effectivePendingOnBehalfDownload.actingAsUser)
     : '';
 
+  const openMagazines = config?.magazines_enabled ? () => void navigate('/magazines') : undefined;
+
   const mainAppContent = (
     <SearchModeProvider searchMode={effectiveSearchMode}>
       <div ref={headerRef} className="fixed top-0 right-0 left-0 z-40">
@@ -2529,9 +2531,7 @@ function App() {
           onSearchChange={handleActiveQueryValueChange}
           onDownloadsClick={toggleDownloadsSidebar}
           onSettingsClick={handleSettingsClick}
-          onMagazinesClick={
-            config?.magazines_enabled ? () => void navigate('/magazines') : undefined
-          }
+          onMagazinesClick={openMagazines}
           isAdmin={requestRoleIsAdmin}
           canAccessSettings={isAuthenticated}
           username={username}
@@ -2657,6 +2657,7 @@ function App() {
             activeMetadataProvider={effectiveMetadataProvider}
             onMetadataProviderChange={handleMetadataProviderChange}
             isAdmin={requestRoleIsAdmin}
+            onMagazinesClick={openMagazines}
           />
 
           <ResultsSection

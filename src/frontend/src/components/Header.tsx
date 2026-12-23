@@ -773,6 +773,7 @@ export const Header = forwardRef<HeaderHandle, HeaderProps>(
                   onQueryTargetChange={onQueryTargetChange}
                   activeQueryField={activeQueryField}
                   optionsLayout="popover"
+                  onMagazinesClick={onMagazinesClick}
                 />
               </div>
             </div>

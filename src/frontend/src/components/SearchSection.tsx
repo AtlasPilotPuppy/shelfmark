@@ -41,6 +41,7 @@ interface SearchSectionProps {
   activeMetadataProvider?: string | null;
   onMetadataProviderChange?: (provider: string) => void;
   isAdmin?: boolean;
+  onMagazinesClick?: () => void;
 }
 
 export const SearchSection = ({
@@ -74,6 +75,7 @@ export const SearchSection = ({
   activeMetadataProvider,
   onMetadataProviderChange,
   isAdmin = false,
+  onMagazinesClick,
 }: SearchSectionProps) => {
   return (
     <section
@@ -114,6 +116,7 @@ export const SearchSection = ({
           onQueryTargetChange={onQueryTargetChange}
           activeQueryField={activeQueryField}
           optionsLayout="inline"
+          onMagazinesClick={onMagazinesClick}
         />
         {activeQueryTarget === 'manual' && (
           <p className="px-2 text-xs opacity-50">
