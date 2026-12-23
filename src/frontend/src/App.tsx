@@ -2515,7 +2515,15 @@ function App() {
     ? formatActingAsUserName(effectivePendingOnBehalfDownload.actingAsUser)
     : '';
 
-  const openMagazines = config?.magazines_enabled ? () => void navigate('/magazines') : undefined;
+  // Words in the plain search box carry over; an author or series pick does not name a magazine.
+  const typedQuery =
+    !activeQueryOption || ['general', 'manual'].includes(activeQueryOption.source)
+      ? searchInput.trim()
+      : '';
+  const openMagazines = config?.magazines_enabled
+    ? () =>
+        void navigate(typedQuery ? `/magazines?q=${encodeURIComponent(typedQuery)}` : '/magazines')
+    : undefined;
 
   const mainAppContent = (
     <SearchModeProvider searchMode={effectiveSearchMode}>

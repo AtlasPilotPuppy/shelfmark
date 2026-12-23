@@ -5,6 +5,7 @@ Pressarr does the searching and downloading; Shelfmark only lists, asks and fetc
 
 from __future__ import annotations
 
+from http import HTTPStatus
 from typing import Any
 
 import requests
@@ -46,6 +47,7 @@ class PressarrClient:
         *,
         read_timeout: int = _READ_TIMEOUT,
         stream: bool = False,
+        expected: int = HTTPStatus.OK,
         **kwargs: Any,
     ) -> requests.Response:
         try:
@@ -60,7 +62,7 @@ class PressarrClient:
         except requests.exceptions.RequestException as exc:
             msg = f"Pressarr request failed: {type(exc).__name__}"
             raise PressarrError(msg) from exc
-        if response.status_code != requests.codes.ok:
+        if response.status_code != expected:
             response.close()
             msg = f"Pressarr answered {response.status_code} to {method} {path}"
             raise PressarrError(msg, response.status_code)
@@ -82,6 +84,23 @@ class PressarrClient:
 
     def issues(self, magazine_id: int) -> Any:
         return self._json("GET", "issue", params={"magazineId": magazine_id})
+
+    def lookup(self, query: str) -> Any:
+        """Magazine titles known to the metadata providers, tracked or not."""
+        return self._json("GET", "magazine/lookup", params={"query": query})
+
+    def search_releases(self, query: str) -> Any:
+        """Every indexer's results for free text. Nothing is grabbed."""
+        return self._json("GET", "search", params={"query": query}, read_timeout=_SEARCH_TIMEOUT)
+
+    def root_folders(self) -> Any:
+        return self._json("GET", "rootfolder")
+
+    def quality_profiles(self) -> Any:
+        return self._json("GET", "qualityprofile")
+
+    def add_magazine(self, payload: dict[str, Any]) -> Any:
+        return self._json("POST", "magazine", json=payload, expected=HTTPStatus.CREATED)
 
     def magazine_cover(self, magazine_id: int) -> requests.Response:
         return self._request("GET", f"magazine/{magazine_id}/cover", stream=True)

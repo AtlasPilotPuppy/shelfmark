@@ -1,6 +1,9 @@
-import { useCallback, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useRef, useState, type FormEvent } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 
+import { MagazineSearch } from '../components/magazines/MagazineSearch';
+import { ReleaseList } from '../components/magazines/ReleaseList';
+import { BUTTON, errorText } from '../components/magazines/shared';
 import { useMountEffect } from '../hooks/useMountEffect';
 import {
   getMagazineIssues,
@@ -13,9 +16,6 @@ import {
 } from '../services/api';
 import type { Magazine, MagazineIssue, MagazineSearchResult } from '../types';
 
-const errorText = (error: unknown): string =>
-  error instanceof Error ? error.message : 'Something went wrong';
-
 const issueLabel = (issue: MagazineIssue): string => {
   if (issue.year && issue.month) {
     return new Date(Date.UTC(issue.year, issue.month - 1, issue.day || 1)).toLocaleDateString(
@@ -25,11 +25,6 @@ const issueLabel = (issue: MagazineIssue): string => {
   }
   return issue.title || (issue.number ? `Issue ${issue.number}` : `Issue ${issue.id}`);
 };
-
-const megabytes = (bytes: number): string => `${Math.round(bytes / 1048576)} MB`;
-
-const BUTTON =
-  'hover-surface rounded-md border border-(--border-muted) px-3 py-1 text-sm disabled:opacity-50';
 
 const Cover = ({ src }: { src: string | null }) =>
   src ? (
@@ -49,11 +44,21 @@ export const MagazinesPage = ({ isAdmin }: { isAdmin: boolean }) => {
   // Answers that arrive after the user moved on are dropped.
   const issuesRequest = useRef(0);
   const searchRequest = useRef(0);
+  const [params, setParams] = useSearchParams();
+  const query = params.get('q')?.trim() ?? '';
+  // A new history entry searches again, even for the same words.
+  const { key: visit } = useLocation();
+  const searchBox = useRef<HTMLInputElement>(null);
 
-  useMountEffect(() => {
+  const loadMagazines = () => {
     getMagazines()
       .then((data) => setMagazines(data.magazines))
       .catch((error: unknown) => setMessage(errorText(error)));
+  };
+
+  useMountEffect(() => {
+    loadMagazines();
+    if (!query) searchBox.current?.focus();
   });
 
   const closeSearch = () => {
@@ -96,6 +101,16 @@ export const MagazinesPage = ({ isAdmin }: { isAdmin: boolean }) => {
     }
   };
 
+  const searchByName = (name: string) => {
+    openMagazine(null);
+    setParams(name ? { q: name } : {});
+  };
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    searchByName(searchBox.current?.value.trim() ?? '');
+  };
+
   const grab = async (token: string, title: string) => {
     setBusyToken(token);
     setMessage('');
@@ -132,7 +147,39 @@ export const MagazinesPage = ({ isAdmin }: { isAdmin: boolean }) => {
       )}
 
       {!selected && (
+        <form role="search" className="mb-4 flex gap-2" onSubmit={submit}>
+          <input
+            key={query}
+            ref={searchBox}
+            type="search"
+            defaultValue={query}
+            maxLength={200}
+            aria-label="Search magazines"
+            placeholder="Search magazines, e.g. National Geographic"
+            className="min-w-0 flex-1 rounded-md border border-(--border-muted) bg-transparent px-3 py-2"
+          />
+          <button type="submit" className={BUTTON}>
+            Search
+          </button>
+        </form>
+      )}
+
+      {query && (
+        // Stays mounted behind an open magazine, so going back does not search again.
+        <div hidden={selected !== null}>
+          <MagazineSearch
+            key={`${visit} ${query}`}
+            query={query}
+            isAdmin={isAdmin}
+            onPickTitle={searchByName}
+            onGrabbed={loadMagazines}
+          />
+        </div>
+      )}
+
+      {!selected && (
         <>
+          <h2 className="mb-2 font-medium">Tracked by Pressarr</h2>
           {magazines === null && !message && <p>Loading…</p>}
           {magazines?.length === 0 && <p>Pressarr is not tracking any magazines.</p>}
           <ul className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
@@ -175,42 +222,11 @@ export const MagazinesPage = ({ isAdmin }: { isAdmin: boolean }) => {
             </p>
           )}
           {releases?.results.length === 0 && <p className="text-sm">Nothing found.</p>}
-          <ul>
-            {releases?.results.map((release, index) => (
-              <li
-                key={release.token ?? `${release.title}-${index}`}
-                className="flex items-center justify-between gap-3 border-t border-(--border-muted) py-2"
-              >
-                <div className={release.dropped_reason ? 'min-w-0 opacity-60' : 'min-w-0'}>
-                  <p className="text-sm break-words">{release.title}</p>
-                  <p className="text-xs opacity-70">
-                    {[
-                      release.indexer,
-                      release.protocol,
-                      megabytes(release.size),
-                      release.age === null ? null : `${release.age} d`,
-                      release.seeders === null ? null : `${release.seeders} seeders`,
-                      release.is_winner ? 'best match' : null,
-                      release.is_blocklisted ? 'blocklisted' : null,
-                      release.dropped_reason ? `filtered: ${release.dropped_reason}` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
-                </div>
-                {release.token && (
-                  <button
-                    type="button"
-                    className={BUTTON}
-                    disabled={busyToken !== null}
-                    onClick={() => void grab(release.token ?? '', release.title)}
-                  >
-                    {busyToken === release.token ? 'Grabbing…' : 'Grab'}
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
+          <ReleaseList
+            releases={releases?.results ?? []}
+            busyToken={busyToken}
+            onGrab={(token, title) => void grab(token, title)}
+          />
         </section>
       )}
 

@@ -69,6 +69,7 @@ def _candidate(**overrides):
         ("get", "/api/magazines/issues/1/file"),
         ("post", "/api/magazines/issues/1/search"),
         ("post", "/api/magazines/grab"),
+        ("get", "/api/magazines/search?q=wired"),
     ],
 )
 def test_every_route_needs_a_login(app, pressarr, method, path):
@@ -187,3 +188,87 @@ def test_client_does_not_follow_redirects_or_leak_the_error():
         with pytest.raises(PressarrError) as failure:
             PressarrClient("http://pressarr:8585").status()
     assert "SECRET" not in str(failure.value)
+
+
+def _search_release(**overrides):
+    release = {
+        "guid": "g1",
+        "title": "Wired USA - 01.2027",
+        "indexer": "Prowlarr",
+        "source": "nzb",
+        "protocol": "usenet",
+        "size": 100,
+        "language": "unknown",
+        "downloadUrl": LINK,
+    }
+    return release | overrides
+
+
+@pytest.fixture
+def wired(pressarr):
+    pressarr.magazines.return_value = []
+    pressarr.lookup.return_value = [{"title": "Wired", "language": "en", "frequency": "monthly"}]
+    pressarr.search_releases.return_value = [_search_release()]
+    pressarr.root_folders.return_value = [{"id": 2, "isDefault": True}]
+    pressarr.quality_profiles.return_value = [{"id": 1, "isDefault": True}]
+    pressarr.add_magazine.return_value = {"id": 9}
+    pressarr.grab.return_value = {"downloadId": "d1"}
+    return pressarr
+
+
+def test_search_finds_releases_without_leaking_links(app, wired):
+    response = _client(app, admin=True).get("/api/magazines/search?q=wired")
+    assert response.status_code == 200
+    assert b"SECRET" not in response.data
+    body = response.get_json()
+    assert body["magazine"] == {"title": "Wired", "magazine_id": None}
+    (release,) = body["results"]
+    assert (release["title"], release["indexer"]) == ("Wired USA - 01.2027", "nzb")
+    assert release["token"]
+    wired.search_releases.assert_called_once_with("Wired")
+    wired.add_magazine.assert_not_called()
+    wired.grab.assert_not_called()
+
+
+def test_search_gives_no_grab_tokens_to_other_users(app, wired):
+    body = _client(app, admin=False).get("/api/magazines/search?q=wired").get_json()
+    assert body["results"][0]["token"] is None
+
+
+@pytest.mark.parametrize("query", ["", "%20", "x" * 201])
+def test_search_needs_a_sensible_query(app, wired, query):
+    assert _client(app, admin=True).get(f"/api/magazines/search?q={query}").status_code == 400
+    wired.search_releases.assert_not_called()
+
+
+def test_search_still_works_when_the_title_lookup_fails(app, wired):
+    wired.lookup.side_effect = PressarrError("down", 500)
+    body = _client(app, admin=True).get("/api/magazines/search?q=wired").get_json()
+    assert body["magazine"]["title"] == "Wired"
+    assert len(body["results"]) == 1
+
+
+def test_grabbing_a_new_magazine_adds_it_first(app, wired):
+    client = _client(app, admin=True)
+    token = client.get("/api/magazines/search?q=wired").get_json()["results"][0]["token"]
+
+    assert client.post("/api/magazines/grab", json={"token": token}).status_code == 200
+
+    assert wired.add_magazine.call_args.args[0]["monitored"] is False
+    wired.grab.assert_called_once_with(
+        {
+            "magazineId": 9,
+            "title": "Wired USA - 01.2027",
+            "downloadUrl": LINK,
+            "guid": "g1",
+            "protocol": "usenet",
+        }
+    )
+
+
+def test_a_failed_add_grabs_nothing(app, wired):
+    wired.add_magazine.side_effect = PressarrError("no", 500)
+    client = _client(app, admin=True)
+    token = client.get("/api/magazines/search?q=wired").get_json()["results"][0]["token"]
+    assert client.post("/api/magazines/grab", json={"token": token}).status_code == 502
+    wired.grab.assert_not_called()

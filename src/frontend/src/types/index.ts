@@ -571,7 +571,7 @@ export interface MagazineIssue {
   file: { format: string | null; size: number | null } | null;
 }
 
-interface MagazineRelease {
+export interface MagazineRelease {
   token: string | null;
   title: string;
   indexer: string;
@@ -585,6 +585,21 @@ interface MagazineRelease {
   dropped_reason: string | null;
   is_blocklisted: boolean;
   is_winner: boolean;
+}
+
+interface MagazineTitle {
+  title: string;
+  magazine_id: number | null;
+  publisher: string | null;
+  frequency: string | null;
+}
+
+/** A search by name: the titles it may mean, and releases of the one it was filed under. */
+export interface MagazineFreeSearch {
+  titles: MagazineTitle[];
+  magazine: { title: string; magazine_id: number | null };
+  results: MagazineRelease[];
+  other: MagazineRelease[];
 }
 
 export interface MagazineSearchResult {

@@ -18,6 +18,7 @@ from werkzeug.http import parse_options_header
 
 from shelfmark.core.auth_modes import load_active_auth_mode
 from shelfmark.core.logger import setup_logger
+from shelfmark.pressarr import search
 from shelfmark.pressarr.client import PressarrClient, PressarrError, configured_url
 
 if TYPE_CHECKING:
@@ -40,8 +41,9 @@ _GRAB_FAILED = "Pressarr did not start the download; see its activity page."
 _GRABBABLE_PROTOCOLS = {"torrent", "usenet"}
 _COVER_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 _MAX_RESULTS = 200
-_MAX_TOKENS = 1000
+_MAX_TOKENS = 4000
 _TOKEN_TTL_SECONDS = 3600
+_MAX_QUERY = 200
 _CHUNK = 64 * 1024
 
 # token -> (expiry, grab payload). The app runs one gevent worker, so process memory is shared.
@@ -97,6 +99,55 @@ def _issue_order(issue: dict[str, Any]) -> list[int]:
     return [issue.get(key) or 0 for key in ("year", "month", "day", "id")]
 
 
+def _grab_token(
+    target: dict[str, Any], *, title: str, download_url: str, guid: str, protocol: str
+) -> str | None:
+    """A token for grabbing this release, or None if Pressarr could not fetch it."""
+    if protocol not in _GRABBABLE_PROTOCOLS or not (download_url or guid.startswith("magnet:")):
+        return None
+    return _remember(
+        target | {"title": title, "downloadUrl": download_url, "guid": guid, "protocol": protocol}
+    )
+
+
+def _search_views(
+    magazine: dict[str, Any], releases: list[dict[str, Any]], *, admin: bool
+) -> list[dict[str, Any]]:
+    """Views of a free search's releases. Only an admin gets tokens to grab them."""
+    target = {"magazineId": magazine.get("magazine_id"), "magazine": search.add_fields(magazine)}
+    ordered = sorted(releases, key=lambda r: bool(r.get("isBlocklisted")))
+    views = []
+    for r in ordered[:_MAX_RESULTS]:
+        title, protocol = r.get("title") or "", r.get("protocol") or ""
+        token = None
+        if admin:
+            token = _grab_token(
+                target,
+                title=title,
+                download_url=r.get("downloadUrl") or "",
+                guid=r.get("guid") or "",
+                protocol=protocol,
+            )
+        views.append(
+            {
+                "token": token,
+                "title": title,
+                "indexer": r.get("source") or r.get("indexer") or "",
+                "protocol": protocol,
+                "size": r.get("size") or 0,
+                "age": r.get("age"),
+                "seeders": r.get("seeders"),
+                "language": r.get("language"),
+                "score": round(r.get("score") or 0, 1),
+                "ai_verdict": None,
+                "dropped_reason": None,
+                "is_blocklisted": bool(r.get("isBlocklisted")),
+                "is_winner": False,
+            }
+        )
+    return views
+
+
 def _release_views(issue_id: int, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ordered = sorted(
         candidates,
@@ -108,19 +159,14 @@ def _release_views(issue_id: int, candidates: list[dict[str, Any]]) -> list[dict
     )
     views = []
     for c in ordered[:_MAX_RESULTS]:
-        download_url, guid = c.get("download_url") or "", c.get("guid") or ""
         protocol = c.get("protocol") or ""
-        token = None
-        if protocol in _GRABBABLE_PROTOCOLS and (download_url or guid.startswith("magnet:")):
-            token = _remember(
-                {
-                    "issueId": issue_id,
-                    "title": c.get("title") or "",
-                    "downloadUrl": download_url,
-                    "guid": guid,
-                    "protocol": protocol,
-                }
-            )
+        token = _grab_token(
+            {"issueId": issue_id},
+            title=c.get("title") or "",
+            download_url=c.get("download_url") or "",
+            guid=c.get("guid") or "",
+            protocol=protocol,
+        )
         views.append(
             {
                 "token": token,
@@ -190,6 +236,36 @@ def register_magazines_routes(app: Flask) -> None:
     def magazines_list(client: PressarrClient) -> ResponseReturnValue:
         return jsonify({"magazines": [_magazine_view(m) for m in client.magazines()]})
 
+    @app.route("/api/magazines/search", methods=["GET"])
+    @_guard(admin=False)
+    def magazines_find(client: PressarrClient) -> ResponseReturnValue:
+        query = " ".join(request.args.get("q", "").split())
+        if not query or len(query) > _MAX_QUERY:
+            return jsonify({"error": "Type the name of a magazine"}), 400
+        tracked = client.magazines()
+        try:
+            found = client.lookup(query)
+        except PressarrError as exc:
+            # The lookup only improves the name; the indexers can be searched without it.
+            logger.warning("magazines: title lookup failed: %s", exc)
+            found = []
+        titles = search.magazine_titles(query, tracked, found)
+        magazine = search.filing_title(query, titles)
+        releases = client.search_releases(search.search_terms(query, magazine))
+        matched, other = search.split_releases(magazine["title"], releases)
+        admin = load_active_auth_mode() == "none" or bool(session.get("is_admin", False))
+        return jsonify(
+            {
+                "titles": [
+                    {k: t[k] for k in ("title", "magazine_id", "publisher", "frequency")}
+                    for t in titles
+                ],
+                "magazine": {k: magazine[k] for k in ("title", "magazine_id")},
+                "results": _search_views(magazine, matched, admin=admin),
+                "other": _search_views(magazine, other, admin=admin),
+            }
+        )
+
     @app.route("/api/magazines/<int:magazine_id>/issues", methods=["GET"])
     @_guard(admin=False)
     def magazines_issues(client: PressarrClient, magazine_id: int) -> ResponseReturnValue:
@@ -252,11 +328,13 @@ def register_magazines_routes(app: Flask) -> None:
         payload = _recall(token) if isinstance(token, str) else None
         if payload is None:
             return jsonify({"error": _EXPIRED}), 410
-        result = client.grab(payload)
+        grab = dict(payload)
+        magazine = grab.pop("magazine", None)
+        if magazine is not None and grab.get("magazineId") is None:
+            grab["magazineId"] = search.ensure_magazine(client, magazine)
+        result = client.grab(grab)
         if not result.get("downloadId"):
-            logger.warning(
-                "magazines: Pressarr started no download for issue %s", payload["issueId"]
-            )
+            logger.warning("magazines: Pressarr started no download for %r", grab.get("title"))
             return jsonify({"error": _GRAB_FAILED}), 502
         _releases.pop(str(token), None)
         return jsonify({"success": True})

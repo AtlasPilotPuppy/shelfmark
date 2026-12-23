@@ -15,6 +15,7 @@ import type {
   PackBook,
   InspectReleaseResponse,
   Magazine,
+  MagazineFreeSearch,
   MagazineIssue,
   MagazineSearchResult,
 } from '../types';
@@ -1219,6 +1220,14 @@ export const getMagazineIssues = async (
   magazineId: number,
 ): Promise<{ issues: MagazineIssue[] }> => {
   return fetchJSON<{ issues: MagazineIssue[] }>(`${MAGAZINES}/${magazineId}/issues`);
+};
+
+export const searchMagazines = async (query: string): Promise<MagazineFreeSearch> => {
+  return fetchJSON<MagazineFreeSearch>(
+    `${MAGAZINES}/search?q=${encodeURIComponent(query)}`,
+    {},
+    MAGAZINE_SEARCH_TIMEOUT_MS,
+  );
 };
 
 export const searchMagazineIssue = async (issueId: number): Promise<MagazineSearchResult> => {
