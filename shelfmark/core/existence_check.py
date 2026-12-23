@@ -8,8 +8,12 @@ through the Audiobookshelf server Shelfmark already talks to, whether the book e
 an audiobook at all.
 
 - Not listed on either store: the request stays pending and its failure reason says so,
-  for an admin to decline or keep. Audible search misses real books (collection-only
-  novellas, retitled releases), so the check never declines on its own.
+  for an admin to decline or keep. With ``DECLINE_SETTING`` on it is declined instead,
+  with that reason as the note: Audible search misses some real books (collection-only
+  novellas, retitled releases), so this is off unless an admin asks for it, and a declined
+  request an admin reopens is never declined by the check again (``DECLINED_KEY``). Before
+  declining, the title is also searched without the author; a hit by someone else means the
+  request's author may be wrong, so it stays pending and says who Audible credits.
 - Listed: the request stays pending and its failure reason says so, with the ASIN, so
   the admin sees why it waits. Either way the store is not asked again for a week.
 - The store or the server failed, or the request's search budget was spent: nothing is
@@ -49,6 +53,7 @@ logger = setup_logger(__name__)
 ENABLED_SETTING = "AUTO_DOWNLOAD_EXISTENCE_CHECK_ENABLED"
 AFTER_PASSES_SETTING = "AUTO_DOWNLOAD_EXISTENCE_CHECK_AFTER_PASSES"
 DEFAULT_AFTER_PASSES = 3
+DECLINE_SETTING = "AUTO_DOWNLOAD_EXISTENCE_CHECK_DECLINE"
 
 # A book the store listed is asked about again after this long, not every pass.
 RECHECK_DAYS = 7
@@ -59,6 +64,9 @@ US_STORE = "audible"
 
 # Where the bookkeeping sits in a request's book_data, beside ``failed_releases``.
 BOOK_DATA_KEY = "existence_check"
+# The date the check declined the request. Unlike the state above it survives a rejection
+# and a reopen, which is what stops the check declining the same request twice.
+DECLINED_KEY = "existence_declined"
 
 # One store lookup may take this long, and one is not started with less than this of the
 # request's search budget left: the pass must not stall on a store that stopped answering.
@@ -74,11 +82,18 @@ _MATCHED = frozenset({"queued", "in_library"})
 
 NOT_LISTED_REASON = "Not found on Audible (US/UK) after {passes} searches, {date}"
 LISTED_REASON = "Exists on Audible ({asin}), not on our sources yet"
+OTHER_AUTHOR_REASON = (
+    "Audible has this title by {found}, not {wanted}; check the author before declining"
+)
 
 
 @dataclass(frozen=True)
 class ExistenceResult:
-    """What the stores said: ``found``, ``not_found`` or ``unknown`` (nothing decided)."""
+    """What the stores said.
+
+    ``found``, ``not_found``, ``other_author`` (the title is there, by someone else) or
+    ``unknown`` (nothing decided).
+    """
 
     status: str
     match: StoreMatch | None = None
@@ -114,15 +129,39 @@ def _search(
         return ExistenceResult("unknown", store=store, detail=f"{store} lookup failed: {exc}")
 
 
+def _search_title_only(
+    title: str | None, author: str, query: str, deadline: float | None
+) -> ExistenceResult | None:
+    """What the title alone turns up, or None when neither store has it under any name."""
+    other: ExistenceResult | None = None
+    for provider, store in STORES:
+        store_query = us_spelling(query) if provider == US_STORE else query
+        results = _search(store_query, "", provider, store, deadline)
+        if isinstance(results, ExistenceResult):
+            return results
+        match = find_match(title, author, results)
+        if match is not None:
+            return ExistenceResult("found", match=match, store=store)
+        match = find_match(title, None, results)
+        if match is not None and other is None:
+            other = ExistenceResult("other_author", match=match, store=store)
+    return other
+
+
 def look_up(
-    title: str | None, author: str | None, *, budget_seconds: float | None = None
+    title: str | None,
+    author: str | None,
+    *,
+    budget_seconds: float | None = None,
+    title_only: bool = False,
 ) -> ExistenceResult:
     """Ask Audible US, then UK, whether ``title`` by ``author`` exists as an audiobook.
 
     The lookups share ``budget_seconds`` when one is given; a store that cannot be asked
     within it is not asked, and the answer is ``unknown``. Any server or store error is
     ``unknown`` too, and so is a "not listed" that the stores also give for ``CANARY``:
-    an error never says the book is missing.
+    an error never says the book is missing. With ``title_only``, a book not found under
+    its author is also looked for by title alone before it is called missing.
     """
     query = search_title(title, author)
     if not query:
@@ -136,6 +175,10 @@ def look_up(
         match = find_match(title, author, results)
         if match is not None:
             return ExistenceResult("found", match=match, store=store)
+    if title_only and author:
+        by_title = _search_title_only(title, author, query, deadline)
+        if by_title is not None:
+            return by_title
     canary_title, canary_author = CANARY
     for provider, store in STORES:
         results = _search(canary_title, canary_author, provider, store, deadline)
@@ -170,8 +213,8 @@ def _with_state(book_data: dict[str, Any], state: dict[str, Any] | None) -> dict
 
 
 def _checked_recently(state: dict[str, Any], now: datetime) -> bool:
-    """True when the store said "found" less than ``RECHECK_DAYS`` ago."""
-    if state.get("result") not in ("found", "not_found"):
+    """True when the stores gave an answer less than ``RECHECK_DAYS`` ago."""
+    if state.get("result") not in ("found", "not_found", "other_author"):
         return False
     try:
         checked_at = datetime.fromisoformat(str(state.get("checked_at") or ""))
@@ -197,8 +240,10 @@ def after_request(
     Called by the auto-download pass after each request with that request's outcome.
     Returns what happened: ``counted`` (not yet time), ``waiting`` (the store listed it
     recently), ``listed`` (the store lists it; the request stays pending and says so),
-    ``not_listed`` (not on either store; stays pending and says so), ``unknown`` (lookup failed, nothing changed) or None when
-    the request was not an audiobook no-match, or the check is off.
+    ``other_author`` (the title is listed under someone else; stays pending and says so),
+    ``not_listed`` (not on either store; stays pending and says so), ``declined`` (not on
+    either store and declining is on), ``unknown`` (lookup failed, nothing changed) or None
+    when the request was not an audiobook no-match, or the check is off.
     """
     if content_type != "audiobook" or not enabled():
         return None
@@ -232,12 +277,14 @@ def after_request(
     )
     if passes < passes_before_check():
         return "counted"
-    if _checked_recently(state, moment):
+    declines = bool(app_config.get(DECLINE_SETTING, False)) and not book_data.get(DECLINED_KEY)
+    # One marked "not listed" before declining was possible is asked about once more now.
+    if _checked_recently(state, moment) and not (declines and state.get("result") == "not_found"):
         return "waiting"
 
     title = str(book_data.get("title") or "")
     author = str(book_data.get("author") or "")
-    result = look_up(title, author, budget_seconds=budget_seconds)
+    result = look_up(title, author, budget_seconds=budget_seconds, title_only=declines)
     if result.status == "unknown":
         logger.warning(
             "existence check: request %s (%s) not decided: %s", request_id, title, result.detail
@@ -266,21 +313,58 @@ def after_request(
         )
         return "listed"
 
-    # Not on either store. Audible search misses too much to decline on that alone (books
-    # sold only in a collection, retitled releases, fan recordings), so the request stays
-    # pending for an admin to decide, with the reason saying what the store answered.
+    if result.status == "other_author" and result.match is not None:
+        state.update(result="other_author", checked_at=moment.isoformat(timespec="seconds"))
+        user_db.update_request(
+            request_id,
+            expected_current_status=RequestStatus.PENDING,
+            book_data=_with_state(book_data, state),
+            last_failure_reason=OTHER_AUTHOR_REASON.format(
+                found=result.match.author or "another author", wanted=author
+            ),
+        )
+        logger.info(
+            "existence check: request %s (%s) is on Audible %s by %s, not %s; still pending",
+            request_id,
+            title,
+            result.store,
+            result.match.author,
+            author,
+        )
+        return "other_author"
+
     state.update(result="not_found", checked_at=moment.isoformat(timespec="seconds"))
+    reason = NOT_LISTED_REASON.format(passes=passes, date=moment.date().isoformat())
     user_db.update_request(
         request_id,
         expected_current_status=RequestStatus.PENDING,
         book_data=_with_state(book_data, state),
-        last_failure_reason=NOT_LISTED_REASON.format(passes=passes, date=moment.date().isoformat()),
+        last_failure_reason=reason,
     )
+    if declines:
+        _decline(user_db, request_id, admin_user_id=admin_user_id, note=reason, moment=moment)
     logger.info(
-        "existence check: request %s (%s) not on Audible US or UK after %d searches; "
-        "left pending for review",
+        "existence check: request %s (%s) not on Audible US or UK after %d searches; %s",
         request_id,
         title,
         passes,
+        "declined" if declines else "left pending for review",
     )
-    return "not_listed"
+    return "declined" if declines else "not_listed"
+
+
+def _decline(
+    user_db: UserDB, request_id: int, *, admin_user_id: int, note: str, moment: datetime
+) -> None:
+    """Reject the request as the pass's admin, and remember that the check did it."""
+    from shelfmark.core.requests_service import reject_request
+
+    rejected = reject_request(
+        user_db, request_id=request_id, admin_user_id=admin_user_id, admin_note=note
+    )
+    book_data = rejected.get("book_data")
+    if isinstance(book_data, dict):
+        user_db.update_request(
+            request_id,
+            book_data={**book_data, DECLINED_KEY: moment.date().isoformat()},
+        )

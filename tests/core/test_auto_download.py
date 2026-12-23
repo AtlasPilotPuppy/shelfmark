@@ -4933,3 +4933,62 @@ class TestOwnerPolicyGate:
         )
         expected = "pending" if reopened else "fulfilled"
         assert user_db.get_request(row["id"])["status"] == expected
+
+
+class TestRejectedReleaseLog:
+    """Each release the strict match turns down is logged with the rule it failed."""
+
+    def _run(self, user_db, monkeypatch, releases):
+        lines: list[str] = []
+        monkeypatch.setattr(
+            auto_download.logger,
+            "info",
+            lambda message, *args, **_kw: lines.append(message % args),
+        )
+        monkeypatch.setattr(auto_download, "_fill_missing_authors", lambda *_a: None)
+        admin = user_db.create_user(username="admin", role="admin")
+        reader = user_db.create_user(username="reader", role="user")
+        row = _pending_request(user_db, reader["id"])
+        _stub_provider(monkeypatch, _book())
+        monkeypatch.setattr(
+            auto_download, "search_source_releases", lambda *_a, **_k: (None, releases, None)
+        )
+        auto_download.auto_download_request(
+            user_db,
+            row,
+            sources=["prowlarr"],
+            content_type="audiobook",
+            min_seeders=1,
+            queue_release=lambda *_a, **_k: (True, None),
+            admin_user_id=admin["id"],
+        )
+        return [line for line in lines if "rejected" in line]
+
+    def test_each_rejection_names_the_rule_once_across_every_query(self, user_db, monkeypatch):
+        lines = self._run(
+            user_db,
+            monkeypatch,
+            [
+                _release(source_id="1", title="Some Other Book - Someone Else [M4B]"),
+                _release(source_id="2", title="Dungeon Crawler Carl - Someone Else [M4B]"),
+                _release(source_id="3", seeders=0),
+            ],
+        )
+
+        assert [line.split("rejected (")[1].split(")")[0] for line in lines] == [
+            "author",
+            "seeders",
+            "title",
+        ]
+        assert "'Dungeon Crawler Carl - Someone Else [M4B]'" in lines[0]
+
+    def test_the_log_is_capped_and_keeps_title_misses_for_last(self, user_db, monkeypatch):
+        misses = [_release(source_id=f"t{i}", title=f"Unrelated {i}") for i in range(30)]
+
+        lines = self._run(user_db, monkeypatch, [*misses, _release(source_id="s", seeders=0)])
+
+        assert len(lines) == auto_download.MAX_REJECTIONS_LOGGED
+        assert "rejected (seeders)" in lines[0]
+
+    def test_an_accepted_release_is_not_logged(self, user_db, monkeypatch):
+        assert self._run(user_db, monkeypatch, [_release()]) == []

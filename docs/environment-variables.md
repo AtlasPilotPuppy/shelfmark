@@ -1166,8 +1166,9 @@ Custom label for the OIDC sign-in button on the login page.
 | `AUTO_DOWNLOAD_FAILURE_RETRY_MINUTES` | A download that failed, or that was given up on (stalled, no seeders), goes back to pending this many minutes later and another release is chosen, without waiting for the retry days above or the next sync cycle. The release that failed is not picked again, and a request is given up on after three failed attempts. 0 turns this off. | number | `0` |
 | `AUTO_DOWNLOAD_RETRY_FAILED_RELEASE_DAYS` | A release that failed or stalled is kept out of the search for this many days, then it may be picked again. A torrent that stalled can be revived by new seeds, so a failure should not shut a book out for good. A request is still given up on after three failed attempts. | number | `7` |
 | `AUTO_DOWNLOAD_BACKOFF_MAX_DAYS` | A request that no source has a match for is searched every cycle at first. After three passes in a row with no match it is searched once a day, then every two days, and at most this often apart. A match, or either sync button, starts it over. 0 searches every unmatched request every cycle. | number | `3` |
-| `AUTO_DOWNLOAD_EXISTENCE_CHECK_ENABLED` | An audiobook request that stays unmatched is looked up on Audible (US and UK) through your Audiobookshelf server. Either way it stays pending and its reason says what the store answered (with the ASIN when listed), for you to decline or keep; it is checked again after a week. A lookup that fails decides nothing. Needs the Audiobookshelf URL and token below. | boolean | `false` |
+| `AUTO_DOWNLOAD_EXISTENCE_CHECK_ENABLED` | An audiobook request that stays unmatched is looked up on Audible (US and UK) through your Audiobookshelf server. Its reason says what the store answered (with the ASIN when listed), for you to decline or keep, unless the option below declines it for you; it is checked again after a week. A lookup that fails decides nothing. Needs the Audiobookshelf URL and token below. | boolean | `false` |
 | `AUTO_DOWNLOAD_EXISTENCE_CHECK_AFTER_PASSES` | How many consecutive passes with no strict match a request goes through before the store is asked. A pass that matched, or a reopen, starts the count over. | number | `3` |
+| `AUTO_DOWNLOAD_EXISTENCE_CHECK_DECLINE` | Decline an audiobook request for a book neither Audible store lists, with that as the note. A title Audible has under another author stays pending. Audible misses some real books (collection-only stories, retitled releases); reopen one of those and it is not declined again. | boolean | `false` |
 | `AUTO_DOWNLOAD_AUDIOBOOK_MIN_SIZE_PERCENT` | A copy of an audiobook smaller than this share of the largest copy found for the same book is probably a lower-bitrate copy. It is tried after the others, and a single m4b that small is not preferred over a fuller set of chapter files. 0 turns the check off. | number | `67` |
 
 <details>
@@ -1330,7 +1331,7 @@ A request that no source has a match for is searched every cycle at first. After
 
 **Mark audiobooks no store sells**
 
-An audiobook request that stays unmatched is looked up on Audible (US and UK) through your Audiobookshelf server. Either way it stays pending and its reason says what the store answered (with the ASIN when listed), for you to decline or keep; it is checked again after a week. A lookup that fails decides nothing. Needs the Audiobookshelf URL and token below.
+An audiobook request that stays unmatched is looked up on Audible (US and UK) through your Audiobookshelf server. Its reason says what the store answered (with the ASIN when listed), for you to decline or keep, unless the option below declines it for you; it is checked again after a week. A lookup that fails decides nothing. Needs the Audiobookshelf URL and token below.
 
 - **Type:** boolean
 - **Default:** `false`
@@ -1344,6 +1345,15 @@ How many consecutive passes with no strict match a request goes through before t
 - **Type:** number
 - **Default:** `3`
 - **Constraints:** min: 1, max: 100
+
+#### `AUTO_DOWNLOAD_EXISTENCE_CHECK_DECLINE`
+
+**Decline when not on Audible**
+
+Decline an audiobook request for a book neither Audible store lists, with that as the note. A title Audible has under another author stays pending. Audible misses some real books (collection-only stories, retitled releases); reopen one of those and it is not declined again.
+
+- **Type:** boolean
+- **Default:** `false`
 
 #### `AUTO_DOWNLOAD_AUDIOBOOK_MIN_SIZE_PERCENT`
 

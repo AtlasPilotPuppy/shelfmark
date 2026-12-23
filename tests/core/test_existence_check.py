@@ -16,7 +16,7 @@ import requests
 
 from shelfmark.core import auto_download, existence_check
 from shelfmark.core.existence_match import find_match, search_title, titles_match
-from shelfmark.core.requests_service import reject_request
+from shelfmark.core.requests_service import reject_request, reopen_request
 from shelfmark.core.user_db import UserDB
 from tests.core.fakes import FakeConfig
 
@@ -399,6 +399,112 @@ class TestAfterRequest:
         stored = user_db.get_request(int(request["id"]))["book_data"]
         assert stored["failed_releases"] == [{"source": "s", "source_id": "1"}]
         assert stored[existence_check.BOOK_DATA_KEY]["no_match_passes"] == 1
+
+
+@pytest.fixture
+def declining(settings):
+    settings.values["AUTO_DOWNLOAD_EXISTENCE_CHECK_DECLINE"] = True
+    settings.values["AUTO_DOWNLOAD_EXISTENCE_CHECK_AFTER_PASSES"] = 1
+    return settings
+
+
+def _status(user_db, request):
+    return user_db.get_request(int(request["id"]))["status"]
+
+
+class TestDecline:
+    def test_not_listed_is_declined(self, user_db, admin, store, declining):
+        request = _request(user_db, admin, "Young Zaphod Plays It Safe", "Douglas Adams")
+
+        assert _pass(user_db, admin, request) == "declined"
+
+        row = user_db.get_request(int(request["id"]))
+        assert row["status"] == "rejected"
+        assert row["admin_note"].startswith("Not found on Audible (US/UK) after 1 searches")
+        assert row["reviewed_by"] == admin["id"]
+        assert row["book_data"][existence_check.DECLINED_KEY] == "2026-10-11"
+        assert _state(user_db, request) is None
+
+    def test_reopening_it_sticks(self, user_db, admin, store, declining):
+        request = _request(user_db, admin, "Young Zaphod Plays It Safe", "Douglas Adams")
+        _pass(user_db, admin, request)
+
+        reopen_request(user_db, request_id=int(request["id"]), admin_user_id=admin["id"])
+
+        assert _pass(user_db, admin, request) == "not_listed"
+        assert _pass(user_db, admin, request, now=NOW + timedelta(days=8)) == "not_listed"
+        assert _status(user_db, request) == "pending"
+
+    def test_already_marked_not_found_is_declined_on_the_next_pass(
+        self, user_db, admin, store, declining
+    ):
+        declining.values["AUTO_DOWNLOAD_EXISTENCE_CHECK_DECLINE"] = False
+        request = _request(user_db, admin, "Young Zaphod Plays It Safe", "Douglas Adams")
+        assert _pass(user_db, admin, request) == "not_listed"
+
+        declining.values["AUTO_DOWNLOAD_EXISTENCE_CHECK_DECLINE"] = True
+
+        assert _pass(user_db, admin, request) == "declined"
+
+    def test_title_by_another_author_stays_pending(self, user_db, admin, store, declining):
+        request = _request(user_db, admin, "The Mummy, or Ramses the Damned", "Allen & Unwin")
+
+        assert _pass(user_db, admin, request) == "other_author"
+
+        row = user_db.get_request(int(request["id"]))
+        assert row["status"] == "pending"
+        assert "Anne Rice" in row["last_failure_reason"]
+        assert "Allen & Unwin" in row["last_failure_reason"]
+        assert _pass(user_db, admin, request) == "waiting"
+
+    def test_title_only_hit_by_the_wanted_author_counts_as_listed(
+        self, user_db, admin, declining, monkeypatch
+    ):
+        def by_title_only(title, author, provider, **_kw):
+            if author and title != existence_check.CANARY[0]:
+                return []
+            return FakeStore()(title, author, provider)
+
+        monkeypatch.setattr(existence_check.audiobookshelf, "search_books", by_title_only)
+        request = _request(user_db, admin, "The Advocate's Dilemma", "Teresa Burrell")
+
+        assert _pass(user_db, admin, request) == "listed"
+        assert _status(user_db, request) == "pending"
+
+    def test_listed_book_is_not_declined(self, user_db, admin, store, declining):
+        request = _request(user_db, admin, "The Advocate's Dilemma", "Teresa Burrell")
+
+        assert _pass(user_db, admin, request) == "listed"
+        assert _status(user_db, request) == "pending"
+
+    def test_failed_title_only_search_decides_nothing(self, user_db, admin, declining, monkeypatch):
+        def fails_without_author(title, author, provider, **_kw):
+            if not author:
+                raise requests.ConnectionError("Audiobookshelf did not answer")
+            return []
+
+        monkeypatch.setattr(existence_check.audiobookshelf, "search_books", fails_without_author)
+        request = _request(user_db, admin, "Young Zaphod Plays It Safe", "Douglas Adams")
+
+        assert _pass(user_db, admin, request) == "unknown"
+        assert _status(user_db, request) == "pending"
+
+    def test_the_pass_reports_the_decline(self, user_db, admin, store, declining, monkeypatch):
+        monkeypatch.setattr(auto_download, "app_config", FakeConfig(AUTO_DOWNLOAD_ENABLED=True))
+        monkeypatch.setattr(auto_download, "_configured_source_priority", lambda _t: ["src"])
+        monkeypatch.setattr(
+            auto_download,
+            "auto_download_request",
+            lambda _db, row, **_kw: auto_download.AutoDownloadOutcome(int(row["id"]), "no_match"),
+        )
+        request = _request(user_db, admin, "Young Zaphod Plays It Safe", "Douglas Adams")
+
+        summary = auto_download.auto_download_pending(
+            user_db, queue_release=lambda *_a, **_kw: (True, None), admin_user_id=admin["id"]
+        )
+
+        assert summary["declined"] == 1
+        assert _status(user_db, request) == "rejected"
 
 
 def test_the_pass_runs_the_check_and_counts_not_listed(user_db, admin, store, monkeypatch):

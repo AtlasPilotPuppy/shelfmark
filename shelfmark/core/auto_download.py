@@ -583,6 +583,35 @@ def strict_match(
     )
 
 
+def _failed_rule(
+    release: Release,
+    book: BookMetadata,
+    *,
+    content_type: str = "audiobook",
+    min_seeders: int = 1,
+    audiobook_formats: set[str] | None = None,
+    ebook_formats: set[str] | None = None,
+    languages: list[str] | None = None,
+) -> str | None:
+    """Name the first strict-match rule, author aside, that the release fails (None: none)."""
+    audio = audiobook_formats if audiobook_formats is not None else _audiobook_formats()
+    ebook = ebook_formats if ebook_formats is not None else _ebook_formats()
+    title = release.title or ""
+    wanted = book.search_title or book.title
+    rules: tuple[tuple[str, Callable[[], bool]], ...] = (
+        ("title", lambda: _title_match(book, title)),
+        ("other work", lambda: not _names_other_work(book, release.title)),
+        ("derivative", lambda: not _names_derivative(book, release.title)),
+        ("bundle title", lambda: not is_bundle_title(release.title, wanted)),
+        ("bundle listing", lambda: not _listing_is_bundle(release, book)),
+        ("incomplete usenet post", lambda: not _unusable_usenet_release(release, content_type)),
+        ("format", lambda: _format_match(release, content_type, audio, ebook)),
+        ("seeders", lambda: _seeders_ok(release, min_seeders)),
+        ("language", lambda: _language_ok(release, languages)),
+    )
+    return next((name for name, passes in rules if not passes()), None)
+
+
 def _matches_besides_author(
     release: Release,
     book: BookMetadata,
@@ -594,19 +623,31 @@ def _matches_besides_author(
     languages: list[str] | None = None,
 ) -> bool:
     """Every strict-match rule but the author one."""
-    audio = audiobook_formats if audiobook_formats is not None else _audiobook_formats()
-    ebook = ebook_formats if ebook_formats is not None else _ebook_formats()
     return (
-        _title_match(book, release.title or "")
-        and not _names_other_work(book, release.title)
-        and not _names_derivative(book, release.title)
-        and not is_bundle_title(release.title, book.search_title or book.title)
-        and not _listing_is_bundle(release, book)
-        and not _unusable_usenet_release(release, content_type)
-        and _format_match(release, content_type, audio, ebook)
-        and _seeders_ok(release, min_seeders)
-        and _language_ok(release, languages)
+        _failed_rule(
+            release,
+            book,
+            content_type=content_type,
+            min_seeders=min_seeders,
+            audiobook_formats=audiobook_formats,
+            ebook_formats=ebook_formats,
+            languages=languages,
+        )
+        is None
     )
+
+
+# Rejected releases named in the log for one request, so a wrongly refused one can be found.
+MAX_REJECTIONS_LOGGED = 12
+
+
+def _log_rejections(request_id: int, rejected: dict[tuple[str, str], tuple[str, str]]) -> None:
+    """Log what the strict match turned down; a title miss is usually another book, so last."""
+    ordered = sorted(rejected.items(), key=lambda item: item[1][0] == "title")
+    for (source, _source_id), (rule, title) in ordered[:MAX_REJECTIONS_LOGGED]:
+        logger.info(
+            "auto-download: request %s rejected (%s) from %s: %r", request_id, rule, source, title
+        )
 
 
 # Detail pages read per request to find the author of releases whose listing names none.
@@ -1965,6 +2006,8 @@ def auto_download_request(
     failed_releases = remembered | dead_releases
     source_errors: list[str] = []
     skipped_pack = False
+    # (source, id) -> (rule, title), over every query this request tries.
+    rejected: dict[tuple[str, str], tuple[str, str]] = {}
 
     def _walk(
         searched_book: BookMetadata, *, title_only: bool = False
@@ -2018,6 +2061,13 @@ def auto_download_request(
                     release, searched_book, unlisted_author_ok=title_only, **match_kwargs
                 )
             ]
+            for release in releases:
+                key = (release.source, release.source_id)
+                if release in candidates:
+                    rejected.pop(key, None)
+                elif rejected.get(key, ("title",))[0] == "title":
+                    rule = _failed_rule(release, searched_book, **match_kwargs) or "author"
+                    rejected[key] = (rule, release.title)
             chosen = None
             release_data: dict[str, Any] = {}
             prefer_usenet = _prefer_usenet()
@@ -2071,46 +2121,49 @@ def auto_download_request(
 
     # The whole walk, variants included, shares one search budget, as it does for a search
     # from the UI: a stuck first source cannot spend the request on its own.
-    with search_deadline.search_deadline(_search_budget()):
-        outcome = _walk(book)
-        if outcome is not None:
-            return outcome
-        # Nothing matched the request's own query. Try a few simpler ones, stopping at the
-        # first that yields a strict match; the match rules are the same for each.
-        for label, title in query_variants(book):
-            if cycle_expired():
-                # The ladder was cut short, so "no match" would say nothing about the book.
-                source_errors.append("the sync cycle ran out of time")
-                break
-            logger.info(
-                "auto-download: request %s (%s): no strict match, trying %s: %r",
-                request_id,
-                book.title,
-                label,
-                title,
-            )
-            outcome = _walk(replace(book, search_title=title))
-            if outcome is not None:
-                if outcome.status == "queued":
-                    logger.info(
-                        "auto-download: request %s matched on the query %s: %r",
-                        request_id,
-                        label,
-                        title,
-                    )
-                return outcome
-        if content_type == "ebook" and _author_surname_tokens(book) and not cycle_expired():
-            # Still nothing. Some sources hold a book under its title alone, which a query
-            # carrying the author (or a language filter) cannot find, so ask once more with
-            # the title only. Ebooks only: a wrong audiobook costs hours of download.
-            logger.info(
-                "auto-download: request %s (%s): no strict match, trying the title alone",
-                request_id,
-                book.title,
-            )
-            outcome = _walk(book, title_only=True)
+    try:
+        with search_deadline.search_deadline(_search_budget()):
+            outcome = _walk(book)
             if outcome is not None:
                 return outcome
+            # Nothing matched the request's own query. Try a few simpler ones, stopping at the
+            # first that yields a strict match; the match rules are the same for each.
+            for label, title in query_variants(book):
+                if cycle_expired():
+                    # The ladder was cut short, so "no match" would say nothing about the book.
+                    source_errors.append("the sync cycle ran out of time")
+                    break
+                logger.info(
+                    "auto-download: request %s (%s): no strict match, trying %s: %r",
+                    request_id,
+                    book.title,
+                    label,
+                    title,
+                )
+                outcome = _walk(replace(book, search_title=title))
+                if outcome is not None:
+                    if outcome.status == "queued":
+                        logger.info(
+                            "auto-download: request %s matched on the query %s: %r",
+                            request_id,
+                            label,
+                            title,
+                        )
+                    return outcome
+            if content_type == "ebook" and _author_surname_tokens(book) and not cycle_expired():
+                # Still nothing. Some sources hold a book under its title alone, which a query
+                # carrying the author (or a language filter) cannot find, so ask once more with
+                # the title only. Ebooks only: a wrong audiobook costs hours of download.
+                logger.info(
+                    "auto-download: request %s (%s): no strict match, trying the title alone",
+                    request_id,
+                    book.title,
+                )
+                outcome = _walk(book, title_only=True)
+                if outcome is not None:
+                    return outcome
+    finally:
+        _log_rejections(request_id, rejected)
 
     if source_errors:
         # A source that failed has not said the book is missing.
@@ -2406,5 +2459,5 @@ def _existence_check(
     except Exception:
         logger.exception("auto-download: existence check for request %s failed", row.get("id"))
         return
-    if verdict == "not_listed":
-        summary["not_listed"] = summary.get("not_listed", 0) + 1
+    if verdict in ("not_listed", "declined"):
+        summary[verdict] = summary.get(verdict, 0) + 1

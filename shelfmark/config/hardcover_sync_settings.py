@@ -297,10 +297,11 @@ def hardcover_sync_settings() -> list[SettingsField]:
             label="Mark audiobooks no store sells",
             description=(
                 "An audiobook request that stays unmatched is looked up on Audible (US and "
-                "UK) through your Audiobookshelf server. Either way it stays pending and its "
-                "reason says what the store answered (with the ASIN when listed), for you to "
-                "decline or keep; it is checked again after a week. A lookup that "
-                "fails decides nothing. Needs the Audiobookshelf URL and token below."
+                "UK) through your Audiobookshelf server. Its reason says what the store "
+                "answered (with the ASIN when listed), for you to decline or keep, unless "
+                "the option below declines it for you; it is checked again after a week. A "
+                "lookup that fails decides nothing. Needs the Audiobookshelf URL and token "
+                "below."
             ),
             default=False,
         ),
@@ -315,6 +316,17 @@ def hardcover_sync_settings() -> list[SettingsField]:
             default=3,
             min_value=1,
             max_value=100,
+        ),
+        CheckboxField(
+            key="AUTO_DOWNLOAD_EXISTENCE_CHECK_DECLINE",
+            label="Decline when not on Audible",
+            description=(
+                "Decline an audiobook request for a book neither Audible store lists, with "
+                "that as the note. A title Audible has under another author stays pending. "
+                "Audible misses some real books (collection-only stories, retitled "
+                "releases); reopen one of those and it is not declined again."
+            ),
+            default=False,
         ),
         NumberField(
             key="AUTO_DOWNLOAD_AUDIOBOOK_MIN_SIZE_PERCENT",
