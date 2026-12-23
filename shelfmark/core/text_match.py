@@ -124,11 +124,16 @@ def canonical_numeral(tok: str) -> str:
     return NUMERALS.get(tok, tok)
 
 
+# "Ender's", and "Ender s" as release names write it. Only a lowercase bare "s" counts, so the
+# initial in "Harry S. Truman" stays a word of its own.
+_POSSESSIVE = re.compile(r"(?<=[^\W\d_]{2})(?:['’‘][sS]|[ _.]s)(?![^\W_])")
+
+
 def tokens(text: str | None) -> list[str]:
     """Lowercase alphanumeric tokens from arbitrary text, diacritics folded away."""
     if not text:
         return []
-    return [tok for tok in re.split(r"[^a-z0-9]+", fold(text)) if tok]
+    return [tok for tok in re.split(r"[^a-z0-9]+", fold(_POSSESSIVE.sub("s", text))) if tok]
 
 
 def numeral_tokens(text: str | None) -> list[str]:

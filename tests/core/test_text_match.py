@@ -32,12 +32,42 @@ def test_tokens_empty_input(value):
         ("Beren and Lúthien", ["beren", "and", "luthien"]),
         ("Jo Nesbø", ["jo", "nesbo"]),
         ("Straße", ["strasse"]),
-        ("Æsop's Fables", ["aesop", "s", "fables"]),
+        ("Æsop's Fables", ["aesops", "fables"]),
         ("Gabriel García Márquez", ["gabriel", "garcia", "marquez"]),
     ],
 )
 def test_tokens_fold_diacritics(text, expected):
     assert text_match.tokens(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Ender's Game", "Ender’s Game", "ENDER'S GAME", "Ender s Game", "Ender.s.Game", "Enders Game"],
+)
+def test_tokens_read_every_spelling_of_a_possessive_alike(text):
+    assert text_match.tokens(text) == ["enders", "game"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Flann O'Brien", ["flann", "o", "brien"]),
+        ("Peter O'Shea", ["peter", "o", "shea"]),
+        ("J. S. Bach", ["j", "s", "bach"]),
+        ("Harry S. Truman", ["harry", "s", "truman"]),
+        ("Mistborn S01", ["mistborn", "s01"]),
+    ],
+)
+def test_tokens_leave_initials_and_name_apostrophes_alone(text, expected):
+    assert text_match.tokens(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("title", "shelf"),
+    [("Ender's Game", "Enders Game"), ("Enders Game", "Ender s Game")],
+)
+def test_possessive_spelling_does_not_hide_an_owned_title(title, shelf):
+    assert text_match.title_tokens_match(title, set(text_match.tokens(shelf)))
 
 
 def test_fold_leaves_plain_ascii_alone():
